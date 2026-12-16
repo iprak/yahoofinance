@@ -17,6 +17,7 @@ from custom_components.yahoofinance.const import (
     CONF_INCLUDE_DIVIDEND_VALUES,
     CONF_INCLUDE_FIFTY_DAY_VALUES,
     CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES,
+    CONF_INCLUDE_OVERNIGHT_VALUES,
     CONF_INCLUDE_POST_VALUES,
     CONF_INCLUDE_PRE_VALUES,
     CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
@@ -27,7 +28,10 @@ from custom_components.yahoofinance.const import (
     DATA_CURRENCY_SYMBOL,
     DATA_DIVIDEND_DATE,
     DATA_LONG_NAME,
+    DATA_OVERNIGHT_MARKET_PRICE,
+    DATA_OVERNIGHT_MARKET_TIME,
     DATA_POST_MARKET_TIME,
+    DATA_PRE_MARKET_PRICE,
     DATA_PRE_MARKET_TIME,
     DATA_REGULAR_MARKET_PREVIOUS_CLOSE,
     DATA_REGULAR_MARKET_PRICE,
@@ -35,6 +39,7 @@ from custom_components.yahoofinance.const import (
     DATA_SHORT_NAME,
     DEFAULT_CONF_DECIMAL_PLACES,
     DEFAULT_CONF_INCLUDE_FIFTY_DAY_VALUES,
+    DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES,
     DEFAULT_CONF_INCLUDE_POST_VALUES,
     DEFAULT_CONF_INCLUDE_PRE_VALUES,
     DEFAULT_CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
@@ -64,6 +69,7 @@ SESSION = async_get_clientsession
 DEFAULT_OPTIONAL_CONFIG = {
     CONF_DECIMAL_PLACES: DEFAULT_CONF_DECIMAL_PLACES,
     CONF_INCLUDE_FIFTY_DAY_VALUES: DEFAULT_CONF_INCLUDE_FIFTY_DAY_VALUES,
+    CONF_INCLUDE_OVERNIGHT_VALUES: DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES,
     CONF_INCLUDE_POST_VALUES: DEFAULT_CONF_INCLUDE_POST_VALUES,
     CONF_INCLUDE_PRE_VALUES: DEFAULT_CONF_INCLUDE_PRE_VALUES,
     CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES: DEFAULT_CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
@@ -457,6 +463,7 @@ async def test_data_from_json(
     ("optional_feature"),
     [
         (CONF_INCLUDE_FIFTY_DAY_VALUES),
+        (CONF_INCLUDE_OVERNIGHT_VALUES),
         (CONF_INCLUDE_PRE_VALUES),
         (CONF_INCLUDE_POST_VALUES),
         (CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES),
@@ -539,6 +546,59 @@ async def test_show_off_market(
         sensor.update_properties()
         if symbol in sensor.name:
           assert sensor.state == expected_market_price
+
+
+@pytest.mark.parametrize(
+    ("show_off_market", "pre_time", "expected_price"),
+    [
+        (True, 0, 328.69),
+        (False, 0, 327.68),
+        (True, 1797410000, 330.1),
+    ],
+)
+def test_show_off_market_overnight(
+    hass: HomeAssistant,
+    show_off_market: bool,
+    pre_time: int,
+    expected_price: float,
+) -> None:
+    """Tests overnight market price selection and attributes."""
+    symbol = "AAPL"
+    source_data = {
+        DATA_CURRENCY_SYMBOL: "USD",
+        DATA_LONG_NAME: "Apple Inc.",
+        DATA_SHORT_NAME: "Apple Inc.",
+        DATA_REGULAR_MARKET_PRICE: 327.68,
+        DATA_REGULAR_MARKET_TIME: 1797368401,
+        DATA_OVERNIGHT_MARKET_PRICE: 328.69,
+        DATA_OVERNIGHT_MARKET_TIME: 1797405006,
+        "overnightMarketChange": 1.01,
+        "overnightMarketChangePercent": 0.3082,
+        DATA_PRE_MARKET_PRICE: 330.1,
+        DATA_PRE_MARKET_TIME: pre_time,
+    }
+    parsed = YahooSymbolUpdateCoordinator.parse_symbol_data(source_data)
+    mock_coordinator = Mock(
+        data={symbol: parsed},
+        hass=hass,
+        last_update_success=True,
+    )
+
+    config = copy.deepcopy(DEFAULT_OPTIONAL_CONFIG)
+    config[CONF_INCLUDE_OVERNIGHT_VALUES] = True
+    config[CONF_SHOW_OFF_MARKET_VALUES] = show_off_market
+
+    sensor = YahooFinanceSensor(
+        hass, mock_coordinator, SymbolDefinition(symbol), config
+    )
+    sensor.update_properties()
+
+    assert sensor.state == expected_price
+    attrs = sensor.extra_state_attributes
+    assert attrs["overnightMarketPrice"] == 328.69
+    assert attrs["overnightMarketChange"] == 1.01
+    assert attrs["overnightMarketChangePercent"] == 0.31
+    assert isinstance(attrs["overnightMarketTime"], str)
 
 
 @pytest.mark.parametrize(

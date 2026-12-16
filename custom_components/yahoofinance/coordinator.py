@@ -379,6 +379,7 @@ class YahooSymbolUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         update_interval: timedelta,
         cc: CrumbCoordinator,
         webSession: aiohttp.ClientSession,
+        include_overnight_values: bool = False,
     ) -> None:
         """Initialize."""
         self._symbols = symbols
@@ -386,6 +387,7 @@ class YahooSymbolUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.loop = hass.loop
         self.websession = webSession
         self._cc = cc
+        self._include_overnight_values = include_overnight_values
         self.failed_count = 0
 
         if isinstance(update_interval, str) and update_interval == MANUAL_SCAN_INTERVAL:
@@ -533,6 +535,9 @@ class YahooSymbolUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def build_request_url(self) -> str:
         """Build the request url."""
         url = BASE + ",".join(self._symbols)
+
+        if self._include_overnight_values:
+            url = url + "&overnightPrice=true"
 
         crumb = self._cc.crumb
         if crumb is None:
