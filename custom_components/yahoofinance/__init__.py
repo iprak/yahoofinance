@@ -25,6 +25,7 @@ from .const import (
     CONF_INCLUDE_DIVIDEND_VALUES,
     CONF_INCLUDE_FIFTY_DAY_VALUES,
     CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES,
+    CONF_INCLUDE_OVERNIGHT_VALUES,
     CONF_INCLUDE_POST_VALUES,
     CONF_INCLUDE_PRE_VALUES,
     CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
@@ -38,6 +39,7 @@ from .const import (
     DEFAULT_CONF_INCLUDE_DIVIDEND_VALUES,
     DEFAULT_CONF_INCLUDE_FIFTY_DAY_VALUES,
     DEFAULT_CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES,
+    DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES,
     DEFAULT_CONF_INCLUDE_POST_VALUES,
     DEFAULT_CONF_INCLUDE_PRE_VALUES,
     DEFAULT_CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
@@ -109,6 +111,10 @@ CONFIG_SCHEMA = vol.Schema(
                 vol.Optional(
                     CONF_INCLUDE_FIFTY_DAY_VALUES,
                     default=DEFAULT_CONF_INCLUDE_FIFTY_DAY_VALUES,
+                ): cv.boolean,
+                vol.Optional(
+                    CONF_INCLUDE_OVERNIGHT_VALUES,
+                    default=DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES,
                 ): cv.boolean,
                 vol.Optional(
                     CONF_INCLUDE_POST_VALUES, default=DEFAULT_CONF_INCLUDE_POST_VALUES
@@ -248,6 +254,10 @@ async def _async_process_yaml(hass: HomeAssistant, config: ConfigType) -> None:
             async_call_later(hass, delay, _setup_coordinators)
             return
 
+        include_overnight_values = domain_config.get(
+            CONF_INCLUDE_OVERNIGHT_VALUES, DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES
+        )
+
         coordinators: dict[timedelta, YahooSymbolUpdateCoordinator] = {}
         for key_scan_interval, symbols in symbols_by_scan_interval.items():
             LOGGER.info(
@@ -256,7 +266,12 @@ async def _async_process_yaml(hass: HomeAssistant, config: ConfigType) -> None:
                 symbols,
             )
             coordinator = YahooSymbolUpdateCoordinator(
-                symbols, hass, key_scan_interval, crumb_coordinator, websession
+                symbols,
+                hass,
+                key_scan_interval,
+                crumb_coordinator,
+                websession,
+                include_overnight_values=include_overnight_values,
             )
             coordinators[key_scan_interval] = coordinator
 

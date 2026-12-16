@@ -107,18 +107,20 @@ friendly_name: Delaware Ivy Science and Techno
   decimal_places: 3
   ```
 
-- The dividend, fifty_day, post, pre and two_hundred attributes can be included as following. They are all excluded by default.
+- The dividend, fifty_day, overnight, post, pre and two_hundred attributes can be included as following. They are all excluded by default.
   ```yaml
   include_dividend_values: true
   include_fifty_day_values: true
   include_fifty_two_week_values: true
+  include_overnight_values: true
   include_post_values: true
   include_pre_values: true
   include_two_hundred_day_values: true
   ```
 
-- Show post, pre market prices in the default sensor value, by default disabled. When enabled, it is recommended to also set `include_post_values` and `include_pre_values` to `true`.
+- Show post, pre, and overnight market prices in the default sensor value, by default disabled. When enabled, it is recommended to also set `include_post_values`, `include_pre_values`, and optionally `include_overnight_values` to `true`.
   ```yaml
+  include_overnight_values: true
   include_post_values: true
   include_pre_values: true
   show_off_market_values: true
@@ -148,6 +150,12 @@ friendly_name: Delaware Ivy Science and Techno
   - postMarketChangePercent
   - postMarketPrice
   - postMarketTime
+
+  #### include_overnight_values
+  - overnightMarketChange
+  - overnightMarketChangePercent
+  - overnightMarketPrice
+  - overnightMarketTime
 
   #### include_fifty_two_week_values
   - fiftyTwoWeekLow

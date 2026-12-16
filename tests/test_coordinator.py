@@ -316,6 +316,25 @@ async def test_build_request_url(hass: HomeAssistant, mocked_crumb_coordinator) 
     )
 
 
+async def test_build_request_url_with_overnight(
+    hass: HomeAssistant, mocked_crumb_coordinator
+) -> None:
+    """Test build_request_url appends overnightPrice=true when enabled."""
+
+    mock_coordinator = YahooSymbolUpdateCoordinator(
+        [TEST_SYMBOL],
+        hass,
+        DEFAULT_SCAN_INTERVAL,
+        mocked_crumb_coordinator,
+        SESSION,
+        include_overnight_values=True,
+    )
+    assert (
+        await mock_coordinator.build_request_url()
+        == BASE + TEST_SYMBOL + "&overnightPrice=true&crumb=" + TEST_CRUMB
+    )
+
+
 def test_get_finance_error_code() -> None:
     """Test get_finance_error_code."""
     assert YahooSymbolUpdateCoordinator.get_finance_error_code(None) is None

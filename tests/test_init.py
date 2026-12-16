@@ -11,6 +11,7 @@ from custom_components.yahoofinance.const import (
     CONF_INCLUDE_DIVIDEND_VALUES,
     CONF_INCLUDE_FIFTY_DAY_VALUES,
     CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES,
+    CONF_INCLUDE_OVERNIGHT_VALUES,
     CONF_INCLUDE_POST_VALUES,
     CONF_INCLUDE_PRE_VALUES,
     CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
@@ -22,6 +23,7 @@ from custom_components.yahoofinance.const import (
     DEFAULT_CONF_INCLUDE_DIVIDEND_VALUES,
     DEFAULT_CONF_INCLUDE_FIFTY_DAY_VALUES,
     DEFAULT_CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES,
+    DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES,
     DEFAULT_CONF_INCLUDE_POST_VALUES,
     DEFAULT_CONF_INCLUDE_PRE_VALUES,
     DEFAULT_CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
@@ -49,6 +51,7 @@ YCC = "custom_components.yahoofinance.CrumbCoordinator"
 DEFAULT_OPTIONAL_CONFIG = {
     CONF_DECIMAL_PLACES: DEFAULT_CONF_DECIMAL_PLACES,
     CONF_INCLUDE_FIFTY_DAY_VALUES: DEFAULT_CONF_INCLUDE_FIFTY_DAY_VALUES,
+    CONF_INCLUDE_OVERNIGHT_VALUES: DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES,
     CONF_INCLUDE_POST_VALUES: DEFAULT_CONF_INCLUDE_POST_VALUES,
     CONF_INCLUDE_PRE_VALUES: DEFAULT_CONF_INCLUDE_PRE_VALUES,
     CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES: DEFAULT_CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
@@ -344,3 +347,30 @@ def test_symbol_definition_comparison(
 def test_convert_to_float(value, expected) -> None:
     """Tests float conversion."""
     assert convert_to_float(value) == expected
+
+
+async def test_include_overnight_values_passed_to_coordinator(
+    hass: HomeAssistant, enable_custom_integrations: None
+) -> None:
+    """Coordinator receives include_overnight_values from config."""
+
+    mock_instance = MagicMock()
+    type(mock_instance).async_refresh = AsyncMock(return_value=None)
+    type(mock_instance).async_request_refresh = AsyncMock(return_value=None)
+    type(mock_instance).data = PropertyMock(return_value=None)
+    type(mock_instance).last_update_success = PropertyMock(return_value=True)
+
+    with (
+        patch(YSUC, return_value=mock_instance) as mock_coordinator_cls,
+        patch(f"{YCC}.try_get_crumb_cookies", AsyncMock(return_value=TEST_CRUMB)),
+    ):
+        config = {
+            DOMAIN: {
+                CONF_SYMBOLS: [TEST_SYMBOL],
+                CONF_INCLUDE_OVERNIGHT_VALUES: True,
+            }
+        }
+        assert await async_setup_component(hass, DOMAIN, config) is True
+        await hass.async_block_till_done()
+
+        assert mock_coordinator_cls.call_args.kwargs["include_overnight_values"] is True
