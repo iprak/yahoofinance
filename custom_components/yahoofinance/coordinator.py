@@ -3,8 +3,6 @@
 https://github.com/iprak/yahoofinance
 """
 
-from __future__ import annotations
-
 import asyncio
 from datetime import timedelta
 from http import HTTPStatus
