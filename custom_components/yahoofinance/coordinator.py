@@ -3,8 +3,6 @@
 https://github.com/iprak/yahoofinance
 """
 
-from __future__ import annotations
-
 import asyncio
 from datetime import timedelta
 from http import HTTPStatus
@@ -584,20 +582,20 @@ class YahooSymbolUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "Data invalid, 'quoteResponse' not found.", retry_after=retry_after
             )
 
-        quoteResponse = json["quoteResponse"]  # pylint: disable=invalid-name
+        quote_response = json["quoteResponse"]  # pylint: disable=invalid-name
 
-        if "error" in quoteResponse:
-            if quoteResponse["error"] is not None:
+        if "error" in quote_response:
+            if quote_response["error"] is not None:
                 self.failed_count += 1
-                raise UpdateFailed(quoteResponse["error"], retry_after=retry_after)
+                raise UpdateFailed(quote_response["error"], retry_after=retry_after)
 
-        if "result" not in quoteResponse:
+        if "result" not in quote_response:
             self.failed_count += 1
             raise UpdateFailed(
                 "Data invalid, no 'result' found", retry_after=retry_after
             )
 
-        result = quoteResponse["result"]
+        result = quote_response["result"]
         if result is None:
             self.failed_count += 1
             raise UpdateFailed(
