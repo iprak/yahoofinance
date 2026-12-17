@@ -4,6 +4,7 @@
   "documentation": "https://github.com/iprak/yahoofinance",
   "requirements": [],
   "dependencies": [],
+  "config_flow": true,
   "codeowners": [
     "@iprak"
   ],

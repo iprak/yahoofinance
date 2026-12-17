@@ -10,7 +10,7 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.const import ATTR_ATTRIBUTION
+from homeassistant.const import ATTR_ATTRIBUTION, CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import async_generate_entity_id
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -45,6 +45,7 @@ from .const import (
     DATE_DATA_KEYS,
     DEFAULT_CURRENCY,
     DEFAULT_NUMERIC_DATA_GROUP,
+    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     HASS_DATA_CONFIG,
     HASS_DATA_COORDINATORS,
@@ -54,9 +55,62 @@ from .const import (
     TIME_PRICE_DATA_DICT,
 )
 from .coordinator import YahooSymbolUpdateCoordinator
-from .dataclasses import SymbolDefinition
+from .dataclasses import SymbolDefinition, scan_interval_key
 
 ENTITY_ID_FORMAT = SENSOR_DOMAIN + "." + DOMAIN + "_{}"
+
+
+async def async_setup_entry(hass, entry, async_add_entities):
+    """Set up Yahoo Finance sensors from a config entry."""
+    coordinators: dict[int | str, YahooSymbolUpdateCoordinator] = hass.data[DOMAIN][
+        HASS_DATA_COORDINATORS
+    ]
+
+    domain_config = dict(entry.data)
+    domain_config.update(entry.options)
+    domain_config.setdefault(CONF_DECIMAL_PLACES, 2)
+    domain_config.setdefault(CONF_SHOW_TRENDING_ICON, False)
+    domain_config.setdefault(CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT, False)
+    domain_config.setdefault(CONF_SHOW_OFF_MARKET_VALUES, False)
+
+    symbol_definitions = []
+    for value in domain_config.get(CONF_SYMBOLS, []):
+        if isinstance(value, str):
+            symbol_definitions.append(SymbolDefinition(value))
+        elif isinstance(value, dict):
+            symbol_definitions.append(
+                SymbolDefinition(
+                    value["symbol"],
+                    target_currency=value.get("target_currency"),
+                    scan_interval=value.get(CONF_SCAN_INTERVAL),
+                    no_unit=value.get("no_unit"),
+                )
+            )
+
+    for symbol in symbol_definitions:
+        interval = symbol.scan_interval
+        if symbol.scan_interval is None:
+            interval = domain_config.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        if isinstance(interval, (int, float)):
+            interval = timedelta(seconds=interval)
+        if interval is None:
+            interval = DEFAULT_SCAN_INTERVAL
+        symbol.scan_interval = interval
+
+    sensors = [
+        YahooFinanceSensor(
+            hass,
+            coordinators[scan_interval_key(symbol.scan_interval)],
+            symbol,
+            domain_config,
+        )
+        for symbol in symbol_definitions
+    ]
+    async_add_entities(sensors, update_before_add=False)
+    LOGGER.info(
+        "Entities added from config entry: %s",
+        [item.symbol for item in symbol_definitions],
+    )
 
 
 async def async_setup_platform(
@@ -67,17 +121,29 @@ async def async_setup_platform(
 ):
     """Set up the Yahoo Finance sensor platform."""
 
-    coordinators: dict[timedelta, YahooSymbolUpdateCoordinator] = hass.data[DOMAIN][
+    coordinators: dict[int | str, YahooSymbolUpdateCoordinator] = hass.data[DOMAIN][
         HASS_DATA_COORDINATORS
     ]
     domain_config = hass.data[DOMAIN][HASS_DATA_CONFIG]
     symbol_definitions: list[SymbolDefinition] = domain_config[CONF_SYMBOLS]
 
     # We don't know the currency of a symbol so can't added conversion symbols upfront
+    for symbol in symbol_definitions:
+        interval = symbol.scan_interval
+        if interval is None:
+            interval = domain_config.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        if isinstance(interval, (int, float)):
+            interval = timedelta(seconds=interval)
+        if interval is None:
+            interval = DEFAULT_SCAN_INTERVAL
+        symbol.scan_interval = interval
 
     sensors = [
         YahooFinanceSensor(
-            hass, coordinators[symbol.scan_interval], symbol, domain_config
+            hass,
+            coordinators[scan_interval_key(symbol.scan_interval)],
+            symbol,
+            domain_config,
         )
         for symbol in symbol_definitions
     ]

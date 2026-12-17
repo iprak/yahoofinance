@@ -135,7 +135,11 @@ def build_mock_coordinator_for_conversion(
 
 def install_coordinator(hass: HomeAssistant, coordinator) -> None:
     """Install the coordinator into HASS_DATA_COORDINATORS store."""
-    hass.data[DOMAIN] = {HASS_DATA_COORDINATORS: {DEFAULT_SCAN_INTERVAL: coordinator}}
+    hass.data[DOMAIN] = {
+        HASS_DATA_COORDINATORS: {
+            int(DEFAULT_SCAN_INTERVAL.total_seconds()): coordinator
+        }
+    }
 
 
 async def test_setup_platform(hass: HomeAssistant) -> None:
@@ -143,7 +147,9 @@ async def test_setup_platform(hass: HomeAssistant) -> None:
 
     async_add_entities = MagicMock()
     mock_coordinator = build_mock_coordinator(hass, True, TEST_SYMBOL, 12)
-    mock_coordinators = {DEFAULT_SCAN_INTERVAL: mock_coordinator}
+    mock_coordinators = {
+        int(DEFAULT_SCAN_INTERVAL.total_seconds()): mock_coordinator
+    }
 
     config = copy.deepcopy(DEFAULT_OPTIONAL_CONFIG)
     config[CONF_SYMBOLS] = [

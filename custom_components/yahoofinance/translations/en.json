@@ -1,0 +1,91 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "data": {
+          "symbols": "Symbols"
+        },
+        "description": "Enter comma-separated Yahoo Finance symbols."
+      }
+    },
+    "error": {
+      "required": "Enter at least one symbol."
+    }
+  },
+  "config_subentries": {
+    "symbol": {
+      "entry_type": "Symbol",
+      "initiate_flow": {
+        "user": "Add symbol",
+        "reconfigure": "Reconfigure symbol"
+      },
+      "step": {
+        "user": {
+          "data": {
+            "symbol": "Symbol",
+            "target_currency": "Target currency",
+            "no_unit": "Hide the unit of measurement",
+            "symbol_scan_interval_mode": "Update schedule",
+            "scan_interval": "Scan interval"
+          }
+        },
+        "reconfigure": {
+          "data": {
+            "symbol": "Symbol",
+            "target_currency": "Target currency",
+            "no_unit": "Hide the unit of measurement",
+            "symbol_scan_interval_mode": "Update schedule",
+            "scan_interval": "Scan interval"
+          }
+        }
+      },
+      "abort": {
+        "already_configured": "This symbol is already configured."
+      },
+      "error": {
+        "required": "Enter a symbol.",
+        "already_configured": "This symbol is already configured.",
+        "invalid_scan_interval": "Scan interval must be at least 30 seconds."
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Yahoo Finance options",
+        "menu_options": {
+          "symbols": "Manage symbols",
+          "global_settings": "Global settings",
+          "finish": "Save changes"
+        }
+      },
+      "symbols": {
+        "data": {
+          "symbols": "Symbols"
+        },
+        "description": "Enter a comma-separated list. Existing per-symbol settings are retained for symbols you keep."
+      },
+      "global_settings": {
+        "data": {
+          "scan_interval_mode": "Update schedule",
+          "scan_interval": "Scan interval",
+          "decimal_places": "Decimal places",
+          "include_dividend_values": "Include dividend values",
+          "include_fifty_day_values": "Include 50-day values",
+          "include_fifty_two_week_values": "Include 52-week values",
+          "include_overnight_values": "Include overnight values",
+          "include_post_values": "Include post-market values",
+          "include_pre_values": "Include pre-market values",
+          "include_two_hundred_day_values": "Include 200-day values",
+          "show_trending_icon": "Show trending icon",
+          "show_currency_symbol_as_unit": "Show currency symbol as unit",
+          "show_off_market_values": "Show off-market values"
+        }
+      }
+    },
+    "error": {
+      "required": "Enter at least one symbol.",
+      "invalid_scan_interval": "Scan interval must be at least 30 seconds."
+    }
+  }
+}

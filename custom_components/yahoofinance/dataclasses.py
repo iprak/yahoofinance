@@ -8,6 +8,13 @@ from homeassistant.const import CONF_SCAN_INTERVAL
 from .const import CONF_NO_UNIT, CONF_TARGET_CURRENCY
 
 
+def scan_interval_key(scan_interval: str | timedelta) -> int | str:
+    """Return a coordinator key for a scan interval."""
+    if isinstance(scan_interval, str):
+        return scan_interval
+    return int(scan_interval.total_seconds())
+
+
 class SymbolDefinition:
     """Symbol definition."""
 

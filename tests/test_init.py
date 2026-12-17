@@ -5,7 +5,10 @@ from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 
-from custom_components.yahoofinance import convert_to_float
+from custom_components.yahoofinance import (
+    async_setup as async_setup_yahoofinance,
+    convert_to_float,
+)
 from custom_components.yahoofinance.const import (
     CONF_DECIMAL_PLACES,
     CONF_INCLUDE_DIVIDEND_VALUES,
@@ -37,10 +40,14 @@ from custom_components.yahoofinance.const import (
     MANUAL_SCAN_INTERVAL,
     MINIMUM_SCAN_INTERVAL,
     SERVICE_REFRESH,
+    YAML_MIGRATION_NOTIFICATION_ID,
+    YAML_MIGRATION_NOTIFICATION_MESSAGE,
+    YAML_MIGRATION_NOTIFICATION_TITLE,
 )
 from custom_components.yahoofinance.dataclasses import SymbolDefinition
 from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.setup import async_setup_component
 
 from . import TEST_CRUMB, TEST_SYMBOL
@@ -257,6 +264,34 @@ async def test_setup_optionally_requests_coordinator_refresh(
 
         assert mock_instance.async_refresh.call_count == 1
         assert mock_instance.async_request_refresh.call_count == 1
+
+
+async def test_existing_yaml_import_is_not_repeated(
+    hass: HomeAssistant,
+) -> None:
+    """Existing YAML-imported entries are not imported again at startup."""
+    imported = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "import"},
+        data={CONF_SYMBOLS: [TEST_SYMBOL]},
+    )
+    assert imported["type"] is FlowResultType.CREATE_ENTRY
+
+    with (
+        patch.object(hass.config_entries.flow, "async_init") as mock_flow,
+        patch(
+            "custom_components.yahoofinance.persistent_notification.async_create"
+        ) as mock_notify,
+    ):
+        assert await async_setup_yahoofinance(hass, SAMPLE_CONFIG) is True
+
+    mock_flow.assert_not_called()
+    mock_notify.assert_called_once_with(
+        hass,
+        YAML_MIGRATION_NOTIFICATION_MESSAGE,
+        title=YAML_MIGRATION_NOTIFICATION_TITLE,
+        notification_id=YAML_MIGRATION_NOTIFICATION_ID,
+    )
 
 
 async def test_refresh_symbols_service(

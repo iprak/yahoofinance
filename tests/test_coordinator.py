@@ -288,6 +288,25 @@ def test_crumbcoordinator_ctor(hass: HomeAssistant) -> None:
     assert instance.crumb is None
 
 
+def test_crumbcoordinator_updates_websession(hass: HomeAssistant) -> None:
+    """Test the singleton uses the current web session."""
+    previous_instance = CrumbCoordinator._instance
+    try:
+        first_session = Mock(spec=aiohttp.ClientSession)
+        first_session.closed = False
+        instance = CrumbCoordinator.get_static_instance(hass, first_session)
+
+        first_session.closed = True
+        current_session = Mock(spec=aiohttp.ClientSession)
+        current_session.closed = False
+        current_instance = CrumbCoordinator.get_static_instance(hass, current_session)
+
+        assert current_instance is instance
+        assert current_instance._websession is current_session
+    finally:
+        CrumbCoordinator._instance = previous_instance
+
+
 def test_crumbcoordinator_reset(hass: HomeAssistant) -> None:
     """Test CrumbCoordinator contructor."""
     instance = CrumbCoordinator(hass, SESSION)

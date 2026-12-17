@@ -213,7 +213,16 @@ CONF_SYMBOLS: Final = "symbols"
 DEFAULT_CURRENCY: Final = "USD"
 DEFAULT_CURRENCY_SYMBOL: Final = "$"
 DOMAIN: Final = "yahoofinance"
+SUBENTRY_TYPE_SYMBOL: Final = "symbol"
 SERVICE_REFRESH: Final = "refresh_symbols"
+YAML_IMPORT_UNIQUE_ID: Final = "legacy_yaml"
+YAML_MIGRATION_NOTIFICATION_ID: Final = f"{DOMAIN}_yaml_migration"
+YAML_MIGRATION_NOTIFICATION_TITLE: Final = "Yahoo Finance YAML configuration migrated"
+YAML_MIGRATION_NOTIFICATION_MESSAGE: Final = (
+    "Yahoo Finance imported your YAML configuration into a config entry. "
+    "Remove the `yahoofinance:` section from your YAML configuration to complete "
+    "the migration."
+)
 
 DEFAULT_SCAN_INTERVAL: Final = timedelta(hours=6)
 MANUAL_SCAN_INTERVAL: Final = "manual"

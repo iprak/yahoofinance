@@ -5,9 +5,13 @@ https://github.com/iprak/yahoofinance
 
 import contextlib
 from datetime import timedelta
+import inspect
 
 import probatio
 
+from homeassistant import config_entries
+from homeassistant.components import persistent_notification
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_SCAN_INTERVAL, SERVICE_RELOAD, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
@@ -54,9 +58,13 @@ from .const import (
     MAX_LINE_SIZE,
     MINIMUM_SCAN_INTERVAL,
     SERVICE_REFRESH,
+    SUBENTRY_TYPE_SYMBOL,
+    YAML_MIGRATION_NOTIFICATION_ID,
+    YAML_MIGRATION_NOTIFICATION_MESSAGE,
+    YAML_MIGRATION_NOTIFICATION_TITLE,
 )
 from .coordinator import CrumbCoordinator, YahooSymbolUpdateCoordinator
-from .dataclasses import SymbolDefinition
+from .dataclasses import SymbolDefinition, scan_interval_key
 
 BASIC_SYMBOL_SCHEMA = probatio.All(cv.string, probatio.Upper)
 
@@ -179,8 +187,6 @@ def normalize_input_symbols(defined_symbols: list) -> list[SymbolDefinition]:
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the component."""
 
-    await _async_process_yaml(hass, config)
-
     async def handle_refresh_symbols(_call: ServiceCall) -> None:
         """Refresh symbol data."""
         LOGGER.info("Processing refresh_symbols")
@@ -206,10 +212,161 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     hass.services.async_register(DOMAIN, SERVICE_REFRESH, handle_refresh_symbols)
     hass.services.async_register(DOMAIN, SERVICE_RELOAD, _async_reload_service_handler)
+
+    if DOMAIN in config:
+        imported_entries = [
+            entry
+            for entry in hass.config_entries.async_entries(DOMAIN)
+            if entry.source == config_entries.SOURCE_IMPORT
+        ]
+        if imported_entries:
+            persistent_notification.async_create(
+                hass,
+                YAML_MIGRATION_NOTIFICATION_MESSAGE,
+                title=YAML_MIGRATION_NOTIFICATION_TITLE,
+                notification_id=YAML_MIGRATION_NOTIFICATION_ID,
+            )
+        else:
+            hass.async_create_task(
+                hass.config_entries.flow.async_init(
+                    DOMAIN,
+                    context={"source": config_entries.SOURCE_IMPORT},
+                    data=config[DOMAIN],
+                )
+            )
     return True
 
 
-async def _async_process_yaml(hass: HomeAssistant, config: ConfigType) -> None:
+def _entry_domain_config(entry: ConfigEntry) -> dict:
+    """Create runtime configuration from a config entry."""
+    domain_config = dict(entry.data)
+    domain_config.update(entry.options)
+
+    symbol_subentries = [
+        subentry
+        for subentry in entry.subentries.values()
+        if subentry.subentry_type == SUBENTRY_TYPE_SYMBOL
+    ]
+    if symbol_subentries:
+        domain_config[CONF_SYMBOLS] = [
+            dict(subentry.data)
+            for subentry in symbol_subentries
+        ]
+
+    for key, value in ((CONF_SCAN_INTERVAL, domain_config.get(CONF_SCAN_INTERVAL)),):
+        if isinstance(value, (int, float)):
+            domain_config[key] = timedelta(seconds=value)
+
+    domain_config.setdefault(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+    domain_config.setdefault(CONF_SYMBOLS, [])
+    domain_config.setdefault(CONF_DECIMAL_PLACES, DEFAULT_CONF_DECIMAL_PLACES)
+    domain_config.setdefault(
+        CONF_INCLUDE_DIVIDEND_VALUES, DEFAULT_CONF_INCLUDE_DIVIDEND_VALUES
+    )
+    domain_config.setdefault(
+        CONF_INCLUDE_FIFTY_DAY_VALUES, DEFAULT_CONF_INCLUDE_FIFTY_DAY_VALUES
+    )
+    domain_config.setdefault(
+        CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES,
+        DEFAULT_CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES,
+    )
+    domain_config.setdefault(
+        CONF_INCLUDE_OVERNIGHT_VALUES, DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES
+    )
+    domain_config.setdefault(CONF_INCLUDE_POST_VALUES, DEFAULT_CONF_INCLUDE_POST_VALUES)
+    domain_config.setdefault(CONF_INCLUDE_PRE_VALUES, DEFAULT_CONF_INCLUDE_PRE_VALUES)
+    domain_config.setdefault(
+        CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
+        DEFAULT_CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
+    )
+    domain_config.setdefault(CONF_SHOW_TRENDING_ICON, DEFAULT_CONF_SHOW_TRENDING_ICON)
+    domain_config.setdefault(
+        CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT,
+        DEFAULT_CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT,
+    )
+    domain_config.setdefault(
+        CONF_SHOW_OFF_MARKET_VALUES, DEFAULT_CONF_SHOW_OFF_MARKET_VALUES
+    )
+    return domain_config
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Migrate legacy symbol lists to symbol subentries."""
+    if entry.version >= 2:
+        return True
+
+    data = dict(entry.data)
+    data.update(entry.options)
+    legacy_symbols = data.get(CONF_SYMBOLS, [])
+    existing_symbols = {
+        str(subentry.unique_id).upper()
+        for subentry in entry.subentries.values()
+        if subentry.subentry_type == SUBENTRY_TYPE_SYMBOL
+    }
+
+    for symbol_config in legacy_symbols:
+        if isinstance(symbol_config, dict):
+            symbol_name = str(symbol_config["symbol"]).upper()
+            subentry_data: dict = dict(symbol_config)
+        else:
+            symbol_name = str(symbol_config).upper()
+            subentry_data = {}
+        if symbol_name in existing_symbols:
+            continue
+        subentry_data["symbol"] = symbol_name
+        hass.config_entries.async_add_subentry(
+            entry,
+            config_entries.ConfigSubentry(
+                data=subentry_data,
+                subentry_type=SUBENTRY_TYPE_SYMBOL,
+                title=symbol_name,
+                unique_id=symbol_name,
+            ),
+        )
+
+    hass.config_entries.async_update_entry(entry, version=2)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Set up Yahoo Finance from a config entry."""
+    await _async_process_yaml(
+        hass,
+        {DOMAIN: _entry_domain_config(entry)},
+        load_platform=False,
+    )
+    await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
+
+    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    return True
+
+
+async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Reload Yahoo Finance when an entry is updated."""
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Unload a Yahoo Finance config entry."""
+    unload_ok = await hass.config_entries.async_unload_platforms(
+        entry, [Platform.SENSOR]
+    )
+    if unload_ok:
+        coordinators = hass.data[DOMAIN].get(HASS_DATA_COORDINATORS, {})
+        for coordinator in coordinators.values():
+            shutdown_result = coordinator.async_shutdown()
+            if inspect.isawaitable(shutdown_result):
+                await shutdown_result
+        hass.data.pop(DOMAIN, None)
+    return unload_ok
+
+
+async def _async_process_yaml(
+    hass: HomeAssistant,
+    config: ConfigType,
+    *,
+    load_platform: bool = True,
+) -> None:
     """Process YAML configuration."""
     domain_config = config.get(DOMAIN, {})
     defined_symbols = domain_config.get(CONF_SYMBOLS, [])
@@ -224,11 +381,13 @@ async def _async_process_yaml(hass: HomeAssistant, config: ConfigType) -> None:
     domain_config[CONF_SCAN_INTERVAL] = global_scan_interval
 
     # Group symbols by scan_interval
-    symbols_by_scan_interval: dict[timedelta, list[str]] = {}
+    symbols_by_scan_interval: dict[timedelta | str, list[str]] = {}
     for symbol in symbol_definitions:
         # Use integration level scan_interval if none defined
         if symbol.scan_interval is None:
             symbol.scan_interval = global_scan_interval
+        elif isinstance(symbol.scan_interval, (int, float)):
+            symbol.scan_interval = timedelta(seconds=symbol.scan_interval)
 
         if symbol.scan_interval in symbols_by_scan_interval:
             symbols_by_scan_interval[symbol.scan_interval].append(symbol.symbol)
@@ -262,26 +421,31 @@ async def _async_process_yaml(hass: HomeAssistant, config: ConfigType) -> None:
             CONF_INCLUDE_OVERNIGHT_VALUES, DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES
         )
 
-        coordinators: dict[timedelta, YahooSymbolUpdateCoordinator] = {}
+        coordinators: dict[int | str, YahooSymbolUpdateCoordinator] = {}
         for key_scan_interval, symbols in symbols_by_scan_interval.items():
             LOGGER.info(
                 "Creating coordinator with scan_interval %s for symbols %s",
                 key_scan_interval,
                 symbols,
             )
+            normalized_scan_interval = (
+                timedelta(seconds=key_scan_interval)
+                if isinstance(key_scan_interval, (int, float))
+                else key_scan_interval
+            )
             coordinator = YahooSymbolUpdateCoordinator(
                 symbols,
                 hass,
-                key_scan_interval,
+                normalized_scan_interval,
                 crumb_coordinator,
                 websession,
                 include_overnight_values=include_overnight_values,
             )
-            coordinators[key_scan_interval] = coordinator
+            coordinators[scan_interval_key(normalized_scan_interval)] = coordinator
 
             LOGGER.info(
                 "Requesting initial data from coordinator with update interval of %s",
-                key_scan_interval,
+                normalized_scan_interval,
             )
             await coordinator.async_refresh()
 
@@ -295,9 +459,10 @@ async def _async_process_yaml(hass: HomeAssistant, config: ConfigType) -> None:
                 )
                 hass.async_create_task(coordinator.async_request_refresh())
 
-        hass.async_create_task(
-            discovery.async_load_platform(hass, Platform.SENSOR, DOMAIN, {}, config)
-        )
+        if load_platform:
+            hass.async_create_task(
+                discovery.async_load_platform(hass, Platform.SENSOR, DOMAIN, {}, config)
+            )
 
     await _setup_coordinators()
 

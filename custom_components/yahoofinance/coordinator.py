@@ -72,8 +72,13 @@ class CrumbCoordinator:
         hass: HomeAssistant, websession: aiohttp.ClientSession
     ) -> CrumbCoordinator:
         """Get the singleton static CrumbCoordinator instance."""
-        if CrumbCoordinator._instance is None:
+        if (
+            CrumbCoordinator._instance is None
+            or CrumbCoordinator._instance._hass is not hass
+        ):
             CrumbCoordinator._instance = CrumbCoordinator(hass, websession)
+        else:
+            CrumbCoordinator._instance._websession = websession
         return CrumbCoordinator._instance
 
     def reset(self) -> None:
