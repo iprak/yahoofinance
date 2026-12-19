@@ -3,6 +3,7 @@
 https://github.com/iprak/yahoofinance
 """
 
+from collections.abc import Awaitable, Callable
 import contextlib
 from datetime import timedelta
 import inspect
@@ -330,12 +331,16 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Yahoo Finance from a config entry."""
+
+    async def _forward_sensor_platform() -> None:
+        await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
+
     await _async_process_yaml(
         hass,
         {DOMAIN: _entry_domain_config(entry)},
         load_platform=False,
+        on_ready=_forward_sensor_platform,
     )
-    await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True
@@ -366,6 +371,7 @@ async def _async_process_yaml(
     config: ConfigType,
     *,
     load_platform: bool = True,
+    on_ready: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
     """Process YAML configuration."""
     domain_config = config.get(DOMAIN, {})
@@ -458,6 +464,9 @@ async def _async_process_yaml(
                     "Coordinator did not report any data, requesting async_refresh"
                 )
                 hass.async_create_task(coordinator.async_request_refresh())
+
+        if on_ready is not None:
+            await on_ready()
 
         if load_platform:
             hass.async_create_task(

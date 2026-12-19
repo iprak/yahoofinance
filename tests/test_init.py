@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 import pytest
 
 from custom_components.yahoofinance import (
+    _async_process_yaml,
     async_setup as async_setup_yahoofinance,
     convert_to_float,
 )
@@ -264,6 +265,49 @@ async def test_setup_optionally_requests_coordinator_refresh(
 
         assert mock_instance.async_refresh.call_count == 1
         assert mock_instance.async_request_refresh.call_count == 1
+
+
+async def test_platform_callback_runs_after_crumb_retry(
+    hass: HomeAssistant,
+) -> None:
+    """Config-entry platform setup waits until coordinators are initialized."""
+    mock_instance = MagicMock()
+    type(mock_instance).async_refresh = AsyncMock(return_value=None)
+    type(mock_instance).async_request_refresh = AsyncMock(return_value=None)
+    type(mock_instance).data = PropertyMock(return_value=None)
+    type(mock_instance).last_update_success = PropertyMock(return_value=True)
+    on_ready = AsyncMock()
+
+    with (
+        patch(YSUC, return_value=mock_instance),
+        patch(
+            f"{YCC}.try_get_crumb_cookies",
+            AsyncMock(side_effect=[None, TEST_CRUMB]),
+        ),
+        patch(
+            "custom_components.yahoofinance.async_call_later"
+        ) as mock_async_call_later,
+    ):
+        await _async_process_yaml(
+            hass,
+            {
+                DOMAIN: {
+                    CONF_SYMBOLS: [TEST_SYMBOL],
+                    CONF_SCAN_INTERVAL: DEFAULT_SCAN_INTERVAL,
+                }
+            },
+            load_platform=False,
+            on_ready=on_ready,
+        )
+
+        on_ready.assert_not_awaited()
+        assert HASS_DATA_COORDINATORS not in hass.data[DOMAIN]
+
+        retry_callback = mock_async_call_later.call_args.args[2]
+        await retry_callback(None)
+
+    on_ready.assert_awaited_once()
+    assert HASS_DATA_COORDINATORS in hass.data[DOMAIN]
 
 
 async def test_existing_yaml_import_is_not_repeated(
