@@ -53,6 +53,7 @@ from .const import (
     LOGGER,
     NUMERIC_DATA_GROUPS,
     PERCENTAGE_DATA_KEYS_NEEDING_MULTIPLICATION,
+    SUBENTRY_TYPE_SYMBOL,
     TIME_PRICE_DATA_DICT,
     YAHOO_QUOTE_URL,
 )
@@ -64,9 +65,9 @@ ENTITY_ID_FORMAT = SENSOR_DOMAIN + "." + DOMAIN + "_{}"
 
 async def async_setup_entry(hass, entry, async_add_entities):
     """Set up Yahoo Finance sensors from a config entry."""
-    coordinators: dict[int | str, YahooSymbolUpdateCoordinator] = hass.data[DOMAIN][
-        HASS_DATA_COORDINATORS
-    ]
+    # Config-entry setup stores coordinators on the entry to isolate it from other
+    # entries and from legacy YAML platform state.
+    coordinators: dict[int | str, YahooSymbolUpdateCoordinator] = entry.runtime_data
 
     domain_config = dict(entry.data)
     domain_config.update(entry.options)
@@ -76,7 +77,17 @@ async def async_setup_entry(hass, entry, async_add_entities):
     domain_config.setdefault(CONF_SHOW_OFF_MARKET_VALUES, False)
 
     symbol_definitions = []
-    for value in domain_config.get(CONF_SYMBOLS, []):
+    symbol_subentries = [
+        subentry
+        for subentry in entry.subentries.values()
+        if subentry.subentry_type == SUBENTRY_TYPE_SYMBOL
+    ]
+    symbol_values = (
+        [dict(subentry.data) for subentry in symbol_subentries]
+        if symbol_subentries
+        else domain_config.get(CONF_SYMBOLS, [])
+    )
+    for value in symbol_values:
         if isinstance(value, str):
             symbol_definitions.append(SymbolDefinition(value))
         elif isinstance(value, dict):
@@ -105,6 +116,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             coordinators[scan_interval_key(symbol.scan_interval)],
             symbol,
             domain_config,
+            coordinators,
         )
         for symbol in symbol_definitions
     ]
@@ -123,6 +135,8 @@ async def async_setup_platform(
 ):
     """Set up the Yahoo Finance sensor platform."""
 
+    # Legacy YAML setup uses domain data because discovery loads this platform
+    # separately and does not provide a ConfigEntry.
     coordinators: dict[int | str, YahooSymbolUpdateCoordinator] = hass.data[DOMAIN][
         HASS_DATA_COORDINATORS
     ]
@@ -146,6 +160,7 @@ async def async_setup_platform(
             coordinators[scan_interval_key(symbol.scan_interval)],
             symbol,
             domain_config,
+            coordinators,
         )
         for symbol in symbol_definitions
     ]
@@ -179,12 +194,14 @@ class YahooFinanceSensor(CoordinatorEntity, SensorEntity):
         coordinator: YahooSymbolUpdateCoordinator,
         symbol_definition: SymbolDefinition,
         domain_config: dict,
+        coordinators: dict[int | str, YahooSymbolUpdateCoordinator] | None = None,
     ) -> None:
         """Initialize the YahooFinance entity."""
         super().__init__(coordinator)
 
         # Entity.hass is only populated after async_add_entities, use local reference to hass
         self._hass = hass
+        self._coordinators = coordinators
 
         symbol = symbol_definition.symbol
         self._symbol = symbol
@@ -346,9 +363,11 @@ class YahooFinanceSensor(CoordinatorEntity, SensorEntity):
 
     def _find_symbol_data(self, symbol: str) -> any | None:
         """Find data for the specified symbol in all coordinators."""
-        coordinators: dict[timedelta, YahooSymbolUpdateCoordinator] = self._hass.data[
-            DOMAIN
-        ][HASS_DATA_COORDINATORS]
+        coordinators = self._coordinators
+        if coordinators is None:
+            coordinators = self._hass.data.get(DOMAIN, {}).get(
+                HASS_DATA_COORDINATORS, {}
+            )
 
         if coordinators:
             for coordinator in coordinators.values():

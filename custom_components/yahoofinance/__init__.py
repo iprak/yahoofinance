@@ -192,13 +192,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         """Refresh symbol data."""
         LOGGER.info("Processing refresh_symbols")
 
-        # Always use latest coordinators to handle config reload
-        coordinators: dict[timedelta, YahooSymbolUpdateCoordinator] = hass.data[DOMAIN][
-            HASS_DATA_COORDINATORS
-        ]
-        if coordinators:
-            for coordinator in coordinators.values():
-                await coordinator.async_refresh()
+        coordinators: dict[int | str, YahooSymbolUpdateCoordinator] = {}
+        domain_data = hass.data.get(DOMAIN, {})
+        coordinators.update(domain_data.get(HASS_DATA_COORDINATORS, {}))
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            coordinators.update(getattr(entry, "runtime_data", {}))
+        for coordinator in coordinators.values():
+            await coordinator.async_refresh()
 
     async def _async_reload_service_handler(service: ServiceCall) -> None:
         """Handle reload service call."""
@@ -332,7 +332,12 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Yahoo Finance from a config entry."""
 
-    async def _forward_sensor_platform() -> None:
+    async def _forward_sensor_platform(
+        coordinators: dict[int | str, YahooSymbolUpdateCoordinator],
+    ) -> None:
+        # Config entries own their runtime coordinators, so separate entries do not
+        # overwrite or unload each other's state.
+        entry.runtime_data = coordinators
         await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
 
     await _async_process_yaml(
@@ -357,12 +362,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry, [Platform.SENSOR]
     )
     if unload_ok:
-        coordinators = hass.data[DOMAIN].get(HASS_DATA_COORDINATORS, {})
+        coordinators = getattr(entry, "runtime_data", {})
         for coordinator in coordinators.values():
             shutdown_result = coordinator.async_shutdown()
             if inspect.isawaitable(shutdown_result):
                 await shutdown_result
-        hass.data.pop(DOMAIN, None)
     return unload_ok
 
 
@@ -371,7 +375,10 @@ async def _async_process_yaml(
     config: ConfigType,
     *,
     load_platform: bool = True,
-    on_ready: Callable[[], Awaitable[None]] | None = None,
+    on_ready: Callable[
+        [dict[int | str, YahooSymbolUpdateCoordinator]], Awaitable[None]
+    ]
+    | None = None,
 ) -> None:
     """Process YAML configuration."""
     domain_config = config.get(DOMAIN, {})
@@ -402,10 +409,14 @@ async def _async_process_yaml(
 
     LOGGER.info("Total %d unique scan intervals", len(symbols_by_scan_interval))
 
-    # Pass down the config to platforms.
-    hass.data[DOMAIN] = {
-        HASS_DATA_CONFIG: domain_config,
-    }
+    # YAML platform setup needs shared domain state. Config-entry platforms receive
+    # coordinators through ConfigEntry.runtime_data instead.
+    if load_platform:
+        # Legacy YAML discovery loads the sensor platform separately, so it reads
+        # the config and coordinators from hass.data[DOMAIN].
+        hass.data[DOMAIN] = {
+            HASS_DATA_CONFIG: domain_config,
+        }
 
     async def _setup_coordinators(now=None) -> None:
         # Testing showed that the response header for initial request can up to 40KB
@@ -455,8 +466,11 @@ async def _async_process_yaml(
             )
             await coordinator.async_refresh()
 
-        # Pass down the coordinator to platforms.
-        hass.data[DOMAIN][HASS_DATA_COORDINATORS] = coordinators
+        # Pass coordinators to the appropriate platform setup path.
+        if load_platform:
+            # This state belongs only to the legacy YAML platform; config-entry
+            # coordinators are stored on ConfigEntry.runtime_data.
+            hass.data[DOMAIN][HASS_DATA_COORDINATORS] = coordinators
 
         for coordinator in coordinators.values():
             if not coordinator.last_update_success:
@@ -466,7 +480,7 @@ async def _async_process_yaml(
                 hass.async_create_task(coordinator.async_request_refresh())
 
         if on_ready is not None:
-            await on_ready()
+            await on_ready(coordinators)
 
         if load_platform:
             hass.async_create_task(

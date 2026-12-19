@@ -36,8 +36,6 @@ from custom_components.yahoofinance.const import (
     DEFAULT_CONF_SHOW_TRENDING_ICON,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
-    HASS_DATA_CONFIG,
-    HASS_DATA_COORDINATORS,
     MANUAL_SCAN_INTERVAL,
     MINIMUM_SCAN_INTERVAL,
     SERVICE_REFRESH,
@@ -229,7 +227,7 @@ async def test_scan_interval(
     type(mock_instance).last_update_success = PropertyMock(return_value=False)
 
     with (
-        patch(YSUC, return_value=mock_instance),
+        patch(YSUC, return_value=mock_instance) as mock_coordinator_cls,
         patch(f"{YCC}.try_get_crumb_cookies", AsyncMock(return_value=TEST_CRUMB)),
     ):
         config = {DOMAIN: domain_config}
@@ -237,12 +235,22 @@ async def test_scan_interval(
         assert await async_setup_component(hass, DOMAIN, config) is True
         await hass.async_block_till_done()
 
-        assert DOMAIN in hass.data
-
         expected_config = DEFAULT_OPTIONAL_CONFIG.copy()
         expected_config.update(expected_partial_config)
 
-        assert expected_config == hass.data[DOMAIN][HASS_DATA_CONFIG]
+        entry = hass.config_entries.async_entries(DOMAIN)[0]
+        coordinators = entry.runtime_data
+        assert coordinators
+
+        actual_symbols = [
+            symbol
+            for call in mock_coordinator_cls.call_args_list
+            for symbol in call.args[0]
+        ]
+        expected_symbols = [
+            symbol.symbol for symbol in expected_config[CONF_SYMBOLS]
+        ]
+        assert sorted(actual_symbols) == sorted(expected_symbols)
 
 
 async def test_setup_optionally_requests_coordinator_refresh(
@@ -301,13 +309,15 @@ async def test_platform_callback_runs_after_crumb_retry(
         )
 
         on_ready.assert_not_awaited()
-        assert HASS_DATA_COORDINATORS not in hass.data[DOMAIN]
+        assert DOMAIN not in hass.data
 
         retry_callback = mock_async_call_later.call_args.args[2]
         await retry_callback(None)
 
     on_ready.assert_awaited_once()
-    assert HASS_DATA_COORDINATORS in hass.data[DOMAIN]
+    coordinators = on_ready.await_args.args[0]
+    assert DOMAIN not in hass.data
+    assert coordinators
 
 
 async def test_existing_yaml_import_is_not_repeated(
@@ -363,7 +373,8 @@ async def test_refresh_symbols_service(
         await hass.async_block_till_done()
         assert mock_async_request_refresh.call_count == 2
 
-        coordinators = hass.data[DOMAIN][HASS_DATA_COORDINATORS]
+        entry = hass.config_entries.async_entries(DOMAIN)[0]
+        coordinators = entry.runtime_data
         coord = list(coordinators.values())[0]
         await coord.async_shutdown()
 
