@@ -528,6 +528,24 @@ class YahooFinanceOptionsFlow(config_entries.OptionsFlow):
         """Show the options menu."""
         self._working_data = dict(self.config_entry.data)
         self._working_data.update(self.config_entry.options)
+        symbol_subentries = [
+            subentry
+            for subentry in self.config_entry.subentries.values()
+            if subentry.subentry_type == SUBENTRY_TYPE_SYMBOL
+        ]
+        if symbol_subentries:
+            working_symbols: list[Any] = []
+            for subentry in symbol_subentries:
+                symbol = str(
+                    subentry.data.get("symbol") or subentry.title
+                ).upper()
+                data = dict(subentry.data)
+                data.pop("symbol", None)
+                if data:
+                    working_symbols.append({"symbol": symbol, **data})
+                else:
+                    working_symbols.append(symbol)
+            self._working_data[CONF_SYMBOLS] = working_symbols
         return self._show_menu()
 
     def _show_menu(self) -> FlowResult:
@@ -622,12 +640,15 @@ class YahooFinanceOptionsFlow(config_entries.OptionsFlow):
                     ),
                 )
             else:
+                updated_data = dict(existing.data)
+                updated_data.update(data)
+                updated_data["symbol"] = symbol
                 self.hass.config_entries.async_update_subentry(
                     self.config_entry,
                     existing,
                     title=symbol,
                     unique_id=symbol,
-                    data=data,
+                    data=updated_data,
                 )
 
         for subentry in list(self.config_entry.subentries.values()):

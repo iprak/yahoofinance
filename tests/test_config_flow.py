@@ -287,6 +287,54 @@ async def test_options_flow_edits_global_settings(hass: HomeAssistant) -> None:
     assert flow["data"][CONF_DECIMAL_PLACES] == 3
 
 
+async def test_options_flow_preserves_symbol_subentry_settings(
+    hass: HomeAssistant,
+) -> None:
+    """Finishing options keeps settings configured on individual symbols."""
+    created = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "user"},
+    )
+    created = await hass.config_entries.flow.async_configure(
+        created["flow_id"],
+        {CONF_SYMBOLS: "abc"},
+    )
+    entry = created["result"]
+
+    subentry_flow = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_TYPE_SYMBOL),
+        context={"source": "user"},
+    )
+    await hass.config_entries.subentries.async_configure(
+        subentry_flow["flow_id"],
+        {
+            "symbol": "xyz",
+            CONF_TARGET_CURRENCY: "eur",
+            CONF_NO_UNIT: True,
+            CONF_SYMBOL_SCAN_INTERVAL_MODE: "custom",
+            CONF_SCAN_INTERVAL: {"seconds": 300},
+        },
+    )
+
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    flow = await hass.config_entries.options.async_configure(
+        flow["flow_id"], {"next_step_id": "finish"}
+    )
+
+    subentries = {
+        subentry.unique_id: subentry
+        for subentry in entry.subentries.values()
+        if subentry.subentry_type == SUBENTRY_TYPE_SYMBOL
+    }
+    assert subentries["ABC"].data == {"symbol": "ABC"}
+    assert subentries["XYZ"].data == {
+        "symbol": "XYZ",
+        CONF_TARGET_CURRENCY: "EUR",
+        CONF_NO_UNIT: True,
+        CONF_SCAN_INTERVAL: 300,
+    }
+
+
 def test_normalize_symbols_preserves_existing_settings() -> None:
     """Test editing symbols keeps per-symbol settings and removes duplicates."""
     existing = [
