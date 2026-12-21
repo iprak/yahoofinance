@@ -277,7 +277,7 @@ An existing `yahoofinance:` section in `configuration.yaml` is imported automati
 
 ## Services
 
-* The integration configuration can be reloaded from the `YAHOO FINANCE` option on `YAML` tab in `Developer tools`.
+* The integration can be reloaded from its menu (**⋮ > Reload**) under **Settings > Devices & services > Yahoo Finance**.
 
 * The component exposes the service `yahoofinance.refresh_symbols` which can be used to refresh all the data.
 

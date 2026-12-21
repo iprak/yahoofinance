@@ -11,7 +11,7 @@ import probatio
 
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_SCAN_INTERVAL, SERVICE_RELOAD, Platform
+from homeassistant.const import CONF_SCAN_INTERVAL, Platform
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
@@ -200,14 +200,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             for coordinator in entry.runtime_data.values():
                 await coordinator.async_refresh()
 
-    async def _async_reload_service_handler(_call: ServiceCall) -> None:
-        """Reload all Yahoo Finance config entries."""
-
-        for entry in hass.config_entries.async_entries(DOMAIN):
-            await hass.config_entries.async_reload(entry.entry_id)
-
     hass.services.async_register(DOMAIN, SERVICE_REFRESH, handle_refresh_symbols)
-    hass.services.async_register(DOMAIN, SERVICE_RELOAD, _async_reload_service_handler)
 
     if DOMAIN in config:
         # The integration supports a single config entry, so the YAML is only
