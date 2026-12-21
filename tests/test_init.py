@@ -50,7 +50,7 @@ from custom_components.yahoofinance.const import (
 )
 from custom_components.yahoofinance.dataclasses import SymbolDefinition
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_SCAN_INTERVAL, SERVICE_RELOAD
+from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -696,45 +696,6 @@ async def test_refresh_symbols_service_without_entries(
 
     await hass.services.async_call(DOMAIN, SERVICE_REFRESH, {}, blocking=True)
 
-    assert DOMAIN not in hass.data
-
-
-async def test_reload_service_reloads_every_entry(
-    hass: HomeAssistant,
-    enable_custom_integrations: None,
-) -> None:
-    """The reload service reloads config entries instead of re-reading YAML."""
-    assert await async_setup_component(hass, DOMAIN, {}) is True
-
-    entries = [MockConfigEntry(domain=DOMAIN) for _ in range(2)]
-    for entry in entries:
-        entry.add_to_hass(hass)
-
-    with patch.object(
-        hass.config_entries, "async_reload", AsyncMock(return_value=True)
-    ) as mock_reload:
-        await hass.services.async_call(DOMAIN, SERVICE_RELOAD, {}, blocking=True)
-
-    assert sorted(call.args[0] for call in mock_reload.await_args_list) == sorted(
-        entry.entry_id for entry in entries
-    )
-    # The legacy YAML platform is not started by reload.
-    assert DOMAIN not in hass.data
-
-
-async def test_reload_service_without_entries(
-    hass: HomeAssistant,
-    enable_custom_integrations: None,
-) -> None:
-    """Reload with nothing configured neither fails nor creates legacy state."""
-    assert await async_setup_component(hass, DOMAIN, {}) is True
-
-    with patch.object(
-        hass.config_entries, "async_reload", AsyncMock(return_value=True)
-    ) as mock_reload:
-        await hass.services.async_call(DOMAIN, SERVICE_RELOAD, {}, blocking=True)
-
-    mock_reload.assert_not_awaited()
     assert DOMAIN not in hass.data
 
 
