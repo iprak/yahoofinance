@@ -198,7 +198,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         # Only loaded entries have runtime data.
         for entry in hass.config_entries.async_loaded_entries(DOMAIN):
             for coordinator in entry.runtime_data.values():
-                await coordinator.async_refresh()
+                await coordinator.async_request_refresh()
 
     hass.services.async_register(DOMAIN, SERVICE_REFRESH, handle_refresh_symbols)
 
