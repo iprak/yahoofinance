@@ -48,7 +48,11 @@ from custom_components.yahoofinance.const import (
     YAML_DEPRECATED_ISSUE_ID,
     YAML_INVALID_ISSUE_ID,
 )
-from custom_components.yahoofinance.dataclasses import SymbolDefinition
+from custom_components.yahoofinance.dataclasses import (
+    SymbolDefinition,
+    resolve_scan_interval,
+    scan_interval_key,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
@@ -835,3 +839,22 @@ async def test_removing_symbol_subentry_removes_its_entity(
 
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    ("symbol_interval", "global_interval", "expected"),
+    [
+        (None, None, DEFAULT_SCAN_INTERVAL),
+        (None, timedelta(minutes=5), timedelta(minutes=5)),
+        (None, 300, timedelta(minutes=5)),
+        (None, MANUAL_SCAN_INTERVAL, MANUAL_SCAN_INTERVAL),
+        (60, timedelta(minutes=5), timedelta(minutes=1)),
+        (timedelta(minutes=1), 300, timedelta(minutes=1)),
+        (MANUAL_SCAN_INTERVAL, 300, MANUAL_SCAN_INTERVAL),
+    ],
+)
+def test_resolve_scan_interval(symbol_interval, global_interval, expected) -> None:
+    """Seconds, timedelta and `manual` resolve to the same coordinator key."""
+    resolved = resolve_scan_interval(symbol_interval, global_interval)
+    assert resolved == expected
+    assert scan_interval_key(resolved) == scan_interval_key(expected)
