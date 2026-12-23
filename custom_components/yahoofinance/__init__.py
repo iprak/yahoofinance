@@ -4,7 +4,7 @@ https://github.com/iprak/yahoofinance
 """
 
 from datetime import timedelta
-from typing import Any, Final
+from typing import Any
 
 import aiohttp
 import probatio
@@ -54,6 +54,7 @@ from .const import (
     MINIMUM_SCAN_INTERVAL,
     RELOAD_DEBOUNCE_DELAY,
     SERVICE_REFRESH,
+    SETTING_DEFAULTS,
     SUBENTRY_TYPE_SYMBOL,
 )
 from .coordinator import CrumbCoordinator, YahooSymbolUpdateCoordinator
@@ -232,23 +233,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-_SETTING_DEFAULTS: Final[dict[str, Any]] = {
-    CONF_SCAN_INTERVAL: DEFAULT_SCAN_INTERVAL,
-    CONF_DECIMAL_PLACES: DEFAULT_CONF_DECIMAL_PLACES,
-    CONF_INCLUDE_DIVIDEND_VALUES: DEFAULT_CONF_INCLUDE_DIVIDEND_VALUES,
-    CONF_INCLUDE_FIFTY_DAY_VALUES: DEFAULT_CONF_INCLUDE_FIFTY_DAY_VALUES,
-    CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES: DEFAULT_CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES,
-    CONF_INCLUDE_OVERNIGHT_VALUES: DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES,
-    CONF_INCLUDE_POST_VALUES: DEFAULT_CONF_INCLUDE_POST_VALUES,
-    CONF_INCLUDE_PRE_VALUES: DEFAULT_CONF_INCLUDE_PRE_VALUES,
-    CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES: DEFAULT_CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
-    CONF_SHOW_TRENDING_ICON: DEFAULT_CONF_SHOW_TRENDING_ICON,
-    CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT: DEFAULT_CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT,
-    CONF_SHOW_OFF_MARKET_VALUES: DEFAULT_CONF_SHOW_OFF_MARKET_VALUES,
-}
-"""Integration-wide settings and their defaults."""
-
-
 def entry_settings(entry: ConfigEntry) -> dict[str, Any]:
     """Return the integration-wide settings of an entry with defaults applied.
 
@@ -262,7 +246,7 @@ def entry_settings(entry: ConfigEntry) -> dict[str, Any]:
     if isinstance(interval, (int, float)):
         settings[CONF_SCAN_INTERVAL] = timedelta(seconds=interval)
 
-    for key, default in _SETTING_DEFAULTS.items():
+    for key, default in SETTING_DEFAULTS.items():
         settings.setdefault(key, default)
     return settings
 
