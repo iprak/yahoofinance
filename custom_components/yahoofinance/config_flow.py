@@ -251,8 +251,14 @@ def _global_options_schema(defaults: dict[str, Any]) -> probatio.Schema:
 
 def _symbol_subentry_schema(
     defaults: dict[str, Any] | None = None,
+    *,
+    include_symbol: bool = True,
 ) -> probatio.Schema:
-    """Build the add-symbol subentry schema."""
+    """Build the symbol subentry schema.
+
+    The symbol is only editable when adding. It is the identity of the entity and
+    device, so changing it on an existing subentry would orphan them.
+    """
     defaults = defaults or {}
     interval = defaults.get(CONF_SCAN_INTERVAL)
     interval_mode = (
@@ -267,9 +273,14 @@ def _symbol_subentry_schema(
         if interval is None or interval == MANUAL_SCAN_INTERVAL
         else interval
     )
+    symbol_field: dict[Any, Any] = (
+        {probatio.Required("symbol", default=defaults.get("symbol", "")): str}
+        if include_symbol
+        else {}
+    )
     return probatio.Schema(
-        {
-            probatio.Required("symbol", default=defaults.get("symbol", "")): str,
+        symbol_field
+        | {
             # Optional with a suggested value (not a default) so that the field can be
             # cleared: a cleared field is omitted from the input, whereas a default
             # would silently bring the old value back.
@@ -431,48 +442,29 @@ class YahooFinanceSymbolSubentryFlow(ConfigSubentryFlow):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Reconfigure a symbol subentry."""
+        """Reconfigure a symbol subentry. The symbol itself cannot be changed."""
         subentry = self._get_reconfigure_subentry()
+        symbol = str(subentry.data.get("symbol") or subentry.title).strip().upper()
         defaults = dict(subentry.data)
-        defaults["symbol"] = subentry.title
+        errors: dict[str, str] = {}
+
         if user_input is not None:
-            symbol = user_input.pop("symbol", subentry.title).strip().upper()
-            if not symbol:
-                return self.async_show_form(
-                    step_id="reconfigure",
-                    data_schema=_symbol_subentry_schema(defaults),
-                    errors={"symbol": "required"},
-                )
-            if any(
-                other.subentry_id != subentry.subentry_id
-                and (other.unique_id == symbol or str(other.title).upper() == symbol)
-                for other in self._get_entry().subentries.values()
-                if other.subentry_type == SUBENTRY_TYPE_SYMBOL
-            ):
-                return self.async_show_form(
-                    step_id="reconfigure",
-                    data_schema=_symbol_subentry_schema(defaults),
-                    errors={"symbol": "already_configured"},
-                )
             try:
                 data = self._build_subentry_data(symbol, user_input)
             except probatio.Invalid:
-                return self.async_show_form(
-                    step_id="reconfigure",
-                    data_schema=_symbol_subentry_schema(defaults),
-                    errors={"base": "invalid_scan_interval"},
+                errors["base"] = "invalid_scan_interval"
+            else:
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    subentry,
+                    data=data,
                 )
-            return self.async_update_and_abort(
-                self._get_entry(),
-                subentry,
-                title=symbol,
-                unique_id=symbol,
-                data=data,
-            )
 
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=_symbol_subentry_schema(defaults),
+            data_schema=_symbol_subentry_schema(defaults, include_symbol=False),
+            description_placeholders={"symbol": symbol},
+            errors=errors,
         )
 
     @staticmethod
