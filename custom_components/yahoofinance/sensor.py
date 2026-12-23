@@ -21,7 +21,7 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from . import YahooFinanceConfigEntry, convert_to_float
+from . import YahooFinanceConfigEntry, convert_to_float, entry_settings
 from .const import (
     ATTR_CURRENCY_SYMBOL,
     ATTR_MARKET_STATE,
@@ -75,12 +75,7 @@ async def async_setup_entry(
     # entries and from legacy YAML platform state.
     coordinators: dict[int | str, YahooSymbolUpdateCoordinator] = entry.runtime_data
 
-    domain_config = dict(entry.data)
-    domain_config.update(entry.options)
-    domain_config.setdefault(CONF_DECIMAL_PLACES, 2)
-    domain_config.setdefault(CONF_SHOW_TRENDING_ICON, False)
-    domain_config.setdefault(CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT, False)
-    domain_config.setdefault(CONF_SHOW_OFF_MARKET_VALUES, False)
+    domain_config = entry_settings(entry)
 
     # Pair each symbol with the subentry that owns it so that its entity (and
     # device) can be linked to that subentry. Removing the subentry then removes
