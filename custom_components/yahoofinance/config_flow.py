@@ -195,7 +195,7 @@ def _global_options_schema(defaults: dict[str, Any]) -> probatio.Schema:
             probatio.Optional(
                 CONF_DECIMAL_PLACES,
                 default=defaults.get(CONF_DECIMAL_PLACES, DEFAULT_CONF_DECIMAL_PLACES),
-            ): probatio.Coerce(int),
+            ): probatio.All(probatio.Coerce(int), probatio.Range(min=-1)),
             probatio.Optional(
                 CONF_INCLUDE_DIVIDEND_VALUES,
                 default=defaults.get(
