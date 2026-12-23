@@ -19,8 +19,11 @@ from custom_components.yahoofinance.config_flow import (
 from custom_components.yahoofinance.const import (
     CONF_DECIMAL_PLACES,
     CONF_NO_UNIT,
+    CONF_SHOW_TRENDING_ICON,
     CONF_SYMBOLS,
     CONF_TARGET_CURRENCY,
+    DEFAULT_CONF_DECIMAL_PLACES,
+    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     SUBENTRY_TYPE_SYMBOL,
     YAML_DEPRECATED_ISSUE_ID,
@@ -225,6 +228,24 @@ async def test_yaml_import(hass: HomeAssistant) -> None:
     )
     assert duplicate["type"] is FlowResultType.ABORT
     assert duplicate["reason"] == "single_instance_allowed"
+
+
+async def test_yaml_import_stores_only_changed_settings(hass: HomeAssistant) -> None:
+    """Defaults filled in by the YAML schema and unused keys are not stored."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "import"},
+        data={
+            CONF_SYMBOLS: ["abc"],
+            CONF_SCAN_INTERVAL: DEFAULT_SCAN_INTERVAL,
+            CONF_DECIMAL_PLACES: DEFAULT_CONF_DECIMAL_PLACES,
+            CONF_SHOW_TRENDING_ICON: True,
+            CONF_TARGET_CURRENCY: "EUR",
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_SHOW_TRENDING_ICON: True}
 
 
 def test_interval_schemas_are_serializable() -> None:

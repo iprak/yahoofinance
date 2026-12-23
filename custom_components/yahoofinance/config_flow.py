@@ -43,6 +43,7 @@ from .const import (
     DOMAIN,
     MANUAL_SCAN_INTERVAL,
     MINIMUM_SCAN_INTERVAL,
+    SETTING_DEFAULTS,
     SUBENTRY_TYPE_SYMBOL,
     YAML_IMPORT_UNIQUE_ID,
 )
@@ -400,13 +401,18 @@ class YahooFinanceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     symbol[CONF_SCAN_INTERVAL].total_seconds()
                 )
 
-        interval = import_config.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
-        if isinstance(interval, timedelta):
-            interval = int(interval.total_seconds())
-
-        data = dict(import_config)
-        data.pop(CONF_SYMBOLS, None)
-        data[CONF_SCAN_INTERVAL] = interval
+        # Only keep settings that differ from the defaults. The YAML schema fills in
+        # every default, and storing those would pin imported entries to today's
+        # defaults while entries created from the UI follow future changes. Keys
+        # that are not settings are dropped too: `symbols` live in subentries, and
+        # the integration-wide `target_currency` was accepted but never used.
+        data = {
+            key: value
+            for key, value in import_config.items()
+            if key in SETTING_DEFAULTS and value != SETTING_DEFAULTS[key]
+        }
+        if isinstance(data.get(CONF_SCAN_INTERVAL), timedelta):
+            data[CONF_SCAN_INTERVAL] = int(data[CONF_SCAN_INTERVAL].total_seconds())
         async_create_yaml_deprecated_issue(self.hass)
         return self.async_create_entry(
             title="Yahoo Finance",
