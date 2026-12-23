@@ -207,12 +207,20 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.services.async_register(DOMAIN, SERVICE_RELOAD, _async_reload_service_handler)
 
     if DOMAIN in config:
-        imported_entries = [
-            entry
-            for entry in hass.config_entries.async_entries(DOMAIN)
-            if entry.source == config_entries.SOURCE_IMPORT
-        ]
-        if imported_entries:
+        # The integration supports a single config entry, so the YAML is only
+        # imported when nothing is configured yet. Once an entry exists, the YAML
+        # section is ignored and the entry is managed from the UI.
+        entries = hass.config_entries.async_entries(DOMAIN)
+        if not entries:
+            hass.async_create_task(
+                hass.config_entries.flow.async_init(
+                    DOMAIN,
+                    context={"source": config_entries.SOURCE_IMPORT},
+                    data=config[DOMAIN],
+                ),
+                name=f"{DOMAIN} YAML import",
+            )
+        elif any(entry.source == config_entries.SOURCE_IMPORT for entry in entries):
             persistent_notification.async_create(
                 hass,
                 YAML_MIGRATION_NOTIFICATION_MESSAGE,
@@ -220,12 +228,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 notification_id=YAML_MIGRATION_NOTIFICATION_ID,
             )
         else:
-            hass.async_create_task(
-                hass.config_entries.flow.async_init(
-                    DOMAIN,
-                    context={"source": config_entries.SOURCE_IMPORT},
-                    data=config[DOMAIN],
-                )
+            LOGGER.warning(
+                "The `%s:` section in the YAML configuration is ignored because the "
+                "integration is already configured from the UI. Remove the section "
+                "from the YAML configuration",
+                DOMAIN,
             )
     return True
 

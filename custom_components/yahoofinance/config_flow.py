@@ -380,10 +380,8 @@ class YahooFinanceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_import(self, import_config: dict[str, Any]) -> FlowResult:
         """Import legacy YAML configuration."""
-        if any(
-            entry.source == config_entries.SOURCE_IMPORT
-            for entry in self._async_current_entries()
-        ):
+        # Only a single entry is supported. Never import on top of an existing one.
+        if self._async_current_entries():
             return self.async_abort(reason="already_configured")
 
         await self.async_set_unique_id(YAML_IMPORT_UNIQUE_ID)

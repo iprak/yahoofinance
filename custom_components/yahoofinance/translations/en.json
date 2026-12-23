@@ -8,6 +8,10 @@
         "description": "Enter comma-separated Yahoo Finance symbols."
       }
     },
+    "abort": {
+      "already_configured": "Yahoo Finance is already configured.",
+      "missing_symbols": "The YAML configuration does not contain any symbols to import."
+    },
     "error": {
       "required": "Enter at least one symbol.",
       "invalid_symbol": "Symbols cannot contain commas, spaces or any of & ? # / % + ;"
