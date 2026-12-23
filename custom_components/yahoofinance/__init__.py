@@ -4,7 +4,6 @@ https://github.com/iprak/yahoofinance
 """
 
 from datetime import timedelta
-import inspect
 
 import aiohttp
 import probatio
@@ -62,6 +61,11 @@ from .const import (
 )
 from .coordinator import CrumbCoordinator, YahooSymbolUpdateCoordinator
 from .dataclasses import SymbolDefinition, scan_interval_key
+
+type YahooFinanceConfigEntry = ConfigEntry[
+    dict[int | str, YahooSymbolUpdateCoordinator]
+]
+"""Config entry whose runtime data holds the coordinators keyed by scan interval."""
 
 BASIC_SYMBOL_SCHEMA = probatio.All(cv.string, probatio.Upper)
 
@@ -188,13 +192,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         """Refresh symbol data for every loaded config entry."""
         LOGGER.info("Processing refresh_symbols")
 
-        # Coordinators are keyed by scan interval within an entry, so different
-        # entries can share a key. Collect them in a list rather than merging dicts.
-        coordinators: list[YahooSymbolUpdateCoordinator] = []
-        for entry in hass.config_entries.async_entries(DOMAIN):
-            coordinators.extend(getattr(entry, "runtime_data", {}).values())
-        for coordinator in coordinators:
-            await coordinator.async_refresh()
+        # Only loaded entries have runtime data.
+        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+            for coordinator in entry.runtime_data.values():
+                await coordinator.async_refresh()
 
     async def _async_reload_service_handler(_call: ServiceCall) -> None:
         """Reload all Yahoo Finance config entries."""
@@ -295,7 +296,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Config entries own their runtime coordinators, so separate entries do not
     # overwrite or unload each other's state.
     entry.runtime_data = await _async_setup_coordinators(
-        hass, _entry_domain_config(entry)
+        hass, entry, _entry_domain_config(entry)
     )
     await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
 
@@ -337,22 +338,21 @@ def _async_register_debounced_reload(hass: HomeAssistant, entry: ConfigEntry) ->
     entry.async_on_unload(entry.add_update_listener(_async_changed))
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(
+    hass: HomeAssistant, entry: YahooFinanceConfigEntry
+) -> bool:
     """Unload a Yahoo Finance config entry."""
     unload_ok = await hass.config_entries.async_unload_platforms(
         entry, [Platform.SENSOR]
     )
     if unload_ok:
-        coordinators = getattr(entry, "runtime_data", {})
-        for coordinator in coordinators.values():
-            shutdown_result = coordinator.async_shutdown()
-            if inspect.isawaitable(shutdown_result):
-                await shutdown_result
+        for coordinator in entry.runtime_data.values():
+            await coordinator.async_shutdown()
     return unload_ok
 
 
 async def _async_setup_coordinators(
-    hass: HomeAssistant, domain_config: dict
+    hass: HomeAssistant, entry: ConfigEntry, domain_config: dict
 ) -> dict[int | str, YahooSymbolUpdateCoordinator]:
     """Create and prime coordinators for the configured symbols.
 
@@ -427,6 +427,7 @@ async def _async_setup_coordinators(
             crumb_coordinator,
             websession,
             include_overnight_values=include_overnight_values,
+            config_entry=entry,
         )
         coordinators[scan_interval_key(normalized_scan_interval)] = coordinator
 
@@ -441,7 +442,12 @@ async def _async_setup_coordinators(
             LOGGER.debug(
                 "Coordinator did not report any data, requesting async_refresh"
             )
-            hass.async_create_task(coordinator.async_request_refresh())
+            # Tied to the entry so that it is cancelled when the entry unloads.
+            entry.async_create_background_task(
+                hass,
+                coordinator.async_request_refresh(),
+                f"{DOMAIN} retry refresh",
+            )
 
     return coordinators
 

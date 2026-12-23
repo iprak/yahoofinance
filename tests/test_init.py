@@ -299,6 +299,8 @@ async def test_setup_coordinators_raises_not_ready_without_crumb(
     hass: HomeAssistant,
 ) -> None:
     """A missing crumb defers setup to Home Assistant instead of a private timer."""
+    entry = MockConfigEntry()
+
     with (
         patch(YSUC) as mock_coordinator_cls,
         patch(f"{YCC}.try_get_crumb_cookies", AsyncMock(return_value=None)),
@@ -306,6 +308,7 @@ async def test_setup_coordinators_raises_not_ready_without_crumb(
     ):
         await _async_setup_coordinators(
             hass,
+            entry,
             {CONF_SYMBOLS: [TEST_SYMBOL], CONF_SCAN_INTERVAL: DEFAULT_SCAN_INTERVAL},
         )
 
@@ -318,6 +321,8 @@ async def test_setup_coordinators_raises_not_ready_on_crumb_error(
     hass: HomeAssistant, error
 ) -> None:
     """Network errors while fetching the crumb also result in a retry."""
+    entry = MockConfigEntry()
+
     with (
         patch(YSUC) as mock_coordinator_cls,
         patch(f"{YCC}.try_get_crumb_cookies", AsyncMock(side_effect=error("boom"))),
@@ -325,6 +330,7 @@ async def test_setup_coordinators_raises_not_ready_on_crumb_error(
     ):
         await _async_setup_coordinators(
             hass,
+            entry,
             {CONF_SYMBOLS: [TEST_SYMBOL], CONF_SCAN_INTERVAL: DEFAULT_SCAN_INTERVAL},
         )
 
@@ -379,6 +385,9 @@ async def test_setup_coordinators_groups_symbols_by_interval(
     hass: HomeAssistant,
 ) -> None:
     """Symbols are grouped by per-symbol interval, falling back to the global one."""
+
+    entry = MockConfigEntry()
+
     with (
         patch(
             YSUC, side_effect=lambda *_a, **_k: make_mock_coordinator()
@@ -387,6 +396,7 @@ async def test_setup_coordinators_groups_symbols_by_interval(
     ):
         coordinators = await _async_setup_coordinators(
             hass,
+            entry,
             {
                 CONF_SYMBOLS: [
                     {"symbol": "AAA", CONF_SCAN_INTERVAL: 300},
@@ -498,6 +508,10 @@ async def test_setup_coordinators_reuses_open_websession(hass: HomeAssistant) ->
 
     previous_instance = integration.CrumbCoordinator._instance
     integration.CrumbCoordinator._instance = None
+
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+
     try:
         with (
             patch(
@@ -507,13 +521,13 @@ async def test_setup_coordinators_reuses_open_websession(hass: HomeAssistant) ->
             patch(YSUC, side_effect=lambda *_a, **_k: make_mock_coordinator()),
             patch(f"{YCC}.try_get_crumb_cookies", AsyncMock(return_value=TEST_CRUMB)),
         ):
-            await _async_setup_coordinators(hass, dict(config))
-            await _async_setup_coordinators(hass, dict(config))
+            await _async_setup_coordinators(hass, entry, dict(config))
+            await _async_setup_coordinators(hass, entry, dict(config))
             mock_create_session.assert_called_once()
 
             # A closed session is replaced.
             session.closed = True
-            await _async_setup_coordinators(hass, dict(config))
+            await _async_setup_coordinators(hass, entry, dict(config))
             assert mock_create_session.call_count == 2
     finally:
         integration.CrumbCoordinator._instance = previous_instance
@@ -593,6 +607,8 @@ async def test_refresh_symbols_service_refreshes_entries_sharing_an_interval(
     entry_b = MockConfigEntry(domain=DOMAIN)
     entry_a.add_to_hass(hass)
     entry_b.add_to_hass(hass)
+    entry_a.mock_state(hass, ConfigEntryState.LOADED)
+    entry_b.mock_state(hass, ConfigEntryState.LOADED)
     # Both entries use the same (default) interval key.
     entry_a.runtime_data = {DEFAULT_KEY: coord_a, 300: coord_c}
     entry_b.runtime_data = {DEFAULT_KEY: coord_b}
@@ -608,7 +624,7 @@ async def test_refresh_symbols_service_skips_entries_that_are_not_loaded(
     hass: HomeAssistant,
     enable_custom_integrations: None,
 ) -> None:
-    """Entries without runtime data do not break the service."""
+    """Only loaded entries are refreshed; the others have no runtime data."""
     assert await async_setup_component(hass, DOMAIN, {}) is True
 
     coordinator = make_mock_coordinator()
@@ -616,6 +632,7 @@ async def test_refresh_symbols_service_skips_entries_that_are_not_loaded(
     not_loaded = MockConfigEntry(domain=DOMAIN)
     loaded.add_to_hass(hass)
     not_loaded.add_to_hass(hass)
+    loaded.mock_state(hass, ConfigEntryState.LOADED)
     loaded.runtime_data = {DEFAULT_KEY: coordinator}
 
     await hass.services.async_call(DOMAIN, SERVICE_REFRESH, {}, blocking=True)

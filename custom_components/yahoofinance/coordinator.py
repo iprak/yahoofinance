@@ -12,6 +12,7 @@ from typing import Any, Final
 
 import aiohttp
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import event
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -398,6 +399,7 @@ class YahooSymbolUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         cc: CrumbCoordinator,
         webSession: aiohttp.ClientSession,
         include_overnight_values: bool = False,
+        config_entry: ConfigEntry | None = None,
     ) -> None:
         """Initialize."""
         self._symbols = symbols
@@ -416,6 +418,7 @@ class YahooSymbolUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             LOGGER,
             name="YahooSymbolUpdateCoordinator",
             update_interval=update_interval,
+            config_entry=config_entry,
         )
 
     def get_symbols(self) -> list[str]:

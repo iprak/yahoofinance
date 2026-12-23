@@ -16,11 +16,12 @@ from homeassistant.const import ATTR_ATTRIBUTION, CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo, async_generate_entity_id
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from . import convert_to_float
+from . import YahooFinanceConfigEntry, convert_to_float
 from .const import (
     ATTR_CURRENCY_SYMBOL,
     ATTR_MARKET_STATE,
@@ -64,7 +65,11 @@ from .dataclasses import SymbolDefinition, scan_interval_key
 ENTITY_ID_FORMAT = SENSOR_DOMAIN + "." + DOMAIN + "_{}"
 
 
-async def async_setup_entry(hass, entry, async_add_entities):
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: YahooFinanceConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
     """Set up Yahoo Finance sensors from a config entry."""
     # Config-entry setup stores coordinators on the entry to isolate it from other
     # entries and from legacy YAML platform state.
