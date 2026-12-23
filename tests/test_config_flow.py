@@ -248,6 +248,19 @@ async def test_yaml_import_stores_only_changed_settings(hass: HomeAssistant) -> 
     assert result["data"] == {CONF_SHOW_TRENDING_ICON: True}
 
 
+@pytest.mark.parametrize(
+    ("value", "valid"), [(-2, False), (-1, True), (0, True), (4, True)]
+)
+def test_decimal_places_range(value: int, valid: bool) -> None:
+    """Decimal places accept -1 (no rounding) and up."""
+    schema = _global_options_schema({})
+    if valid:
+        assert schema({CONF_DECIMAL_PLACES: value})[CONF_DECIMAL_PLACES] == value
+    else:
+        with pytest.raises(probatio.Invalid):
+            schema({CONF_DECIMAL_PLACES: value})
+
+
 def test_interval_schemas_are_serializable() -> None:
     """The global and symbol subentry schemas serialize duration selectors."""
     serialized = probatio.to_field_list(

@@ -75,6 +75,9 @@
           "show_trending_icon": "Show trending icon",
           "show_currency_symbol_as_unit": "Show currency symbol as unit",
           "show_off_market_values": "Show off-market values"
+        },
+        "data_description": {
+          "decimal_places": "0 shows whole numbers and -1 turns rounding off."
         }
       }
     },
