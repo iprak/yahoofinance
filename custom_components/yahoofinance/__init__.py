@@ -235,9 +235,9 @@ def _entry_domain_config(entry: ConfigEntry) -> dict:
     domain_config = dict(entry.data)
     domain_config.update(entry.options)
 
-    # Symbol subentries are the only source of symbols. Legacy `symbols` values in
-    # data/options (removed by the version 3 migration) must never be used, or
-    # symbols the user deleted would reappear.
+    # Symbol subentries are the only source of symbols. Any `symbols` value in
+    # data/options is ignored (the import flow strips it), otherwise symbols the
+    # user deleted could reappear.
     domain_config[CONF_SYMBOLS] = [
         dict(subentry.data)
         for subentry in entry.subentries.values()

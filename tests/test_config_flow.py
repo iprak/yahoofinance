@@ -224,37 +224,27 @@ def test_interval_schemas_are_serializable() -> None:
     }
 
 
-async def test_options_flow_removes_symbol_settings_with_symbol(
-    hass: HomeAssistant,
-) -> None:
-    """Removed symbols and their per-symbol settings are removed together."""
+async def test_options_flow_shows_only_global_settings(hass: HomeAssistant) -> None:
+    """The options flow is a single settings form; symbols are not part of it."""
     created = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": "user"},
     )
     created = await hass.config_entries.flow.async_configure(
         created["flow_id"],
-        {CONF_SYMBOLS: "abc, xyz"},
+        {CONF_SYMBOLS: "abc"},
     )
     entry = created["result"]
 
     flow = await hass.config_entries.options.async_init(entry.entry_id)
-    assert flow["menu_options"] == ["symbols", "global_settings", "finish"]
-    flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"next_step_id": "symbols"}
-    )
-    flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {CONF_SYMBOLS: "xyz, def"}
-    )
-    flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"next_step_id": "finish"}
-    )
 
-    assert flow["data"][CONF_SYMBOLS] == ["XYZ", "DEF"]
+    assert flow["type"] is FlowResultType.FORM
+    assert flow["step_id"] == "init"
+    assert CONF_SYMBOLS not in flow["data_schema"].schema
 
 
 async def test_options_flow_edits_global_settings(hass: HomeAssistant) -> None:
-    """Global options can be changed without replacing the symbol list."""
+    """Global options are saved without touching the symbols."""
     created = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": "user"},
@@ -267,9 +257,6 @@ async def test_options_flow_edits_global_settings(hass: HomeAssistant) -> None:
 
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"next_step_id": "global_settings"}
-    )
-    flow = await hass.config_entries.options.async_configure(
         flow["flow_id"],
         {
             CONF_SCAN_INTERVAL_MODE: "interval",
@@ -277,20 +264,18 @@ async def test_options_flow_edits_global_settings(hass: HomeAssistant) -> None:
             CONF_DECIMAL_PLACES: 3,
         },
     )
-    flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"next_step_id": "finish"}
-    )
 
     assert flow["type"] is FlowResultType.CREATE_ENTRY
-    assert flow["data"][CONF_SYMBOLS] == ["ABC"]
+    assert CONF_SYMBOLS not in flow["data"]
     assert flow["data"][CONF_SCAN_INTERVAL] == 600
     assert flow["data"][CONF_DECIMAL_PLACES] == 3
+    assert [sub.unique_id for sub in entry.subentries.values()] == ["ABC"]
 
 
 async def test_options_flow_preserves_symbol_subentry_settings(
     hass: HomeAssistant,
 ) -> None:
-    """Finishing options keeps settings configured on individual symbols."""
+    """Saving options keeps settings configured on individual symbols."""
     created = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": "user"},
@@ -317,9 +302,8 @@ async def test_options_flow_preserves_symbol_subentry_settings(
     )
 
     flow = await hass.config_entries.options.async_init(entry.entry_id)
-    flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"next_step_id": "finish"}
-    )
+    flow = await hass.config_entries.options.async_configure(flow["flow_id"], {})
+    assert flow["type"] is FlowResultType.CREATE_ENTRY
 
     subentries = {
         subentry.unique_id: subentry
@@ -335,19 +319,20 @@ async def test_options_flow_preserves_symbol_subentry_settings(
     }
 
 
-def test_normalize_symbols_preserves_existing_settings() -> None:
-    """Test editing symbols keeps per-symbol settings and removes duplicates."""
-    existing = [
+def test_normalize_symbols_keeps_settings_and_removes_duplicates() -> None:
+    """Symbols are upper-cased and de-duplicated; YAML dicts keep their settings."""
+    yaml_symbols = [
+        "def",
         {
-            "symbol": "ABC",
+            "symbol": "abc",
             "target_currency": "EUR",
             "scan_interval": "manual",
             "no_unit": True,
         },
-        "XYZ",
+        "DEF",
     ]
 
-    normalized = _normalize_symbols("def, abc, def", existing)
+    normalized = _normalize_symbols(yaml_symbols)
 
     assert normalized == [
         "DEF",
@@ -359,6 +344,7 @@ def test_normalize_symbols_preserves_existing_settings() -> None:
         },
     ]
     assert _format_symbols(normalized) == "DEF, ABC"
+    assert _normalize_symbols("def, abc, def") == ["DEF", "ABC"]
 
 
 @pytest.mark.parametrize(
@@ -417,17 +403,11 @@ async def test_options_flow_accepts_second_granularity(hass: HomeAssistant) -> N
 
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"next_step_id": "global_settings"}
-    )
-    flow = await hass.config_entries.options.async_configure(
         flow["flow_id"],
         {
             CONF_SCAN_INTERVAL_MODE: "interval",
             CONF_SCAN_INTERVAL: {"seconds": 45},
         },
-    )
-    flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"next_step_id": "finish"}
     )
 
     assert flow["type"] is FlowResultType.CREATE_ENTRY
@@ -450,9 +430,6 @@ async def test_options_flow_rejects_interval_below_minimum(
 
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"next_step_id": "global_settings"}
-    )
-    flow = await hass.config_entries.options.async_configure(
         flow["flow_id"],
         {
             CONF_SCAN_INTERVAL_MODE: "interval",
@@ -461,5 +438,5 @@ async def test_options_flow_rejects_interval_below_minimum(
     )
 
     assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "global_settings"
+    assert flow["step_id"] == "init"
     assert flow["errors"] == {CONF_SCAN_INTERVAL: "invalid_scan_interval"}

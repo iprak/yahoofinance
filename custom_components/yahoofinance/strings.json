@@ -53,19 +53,7 @@
     "step": {
       "init": {
         "title": "Yahoo Finance options",
-        "menu_options": {
-          "symbols": "Manage symbols",
-          "global_settings": "Global settings",
-          "finish": "Save changes"
-        }
-      },
-      "symbols": {
-        "data": {
-          "symbols": "Symbols"
-        },
-        "description": "Enter a comma-separated list. Existing per-symbol settings are retained for symbols you keep."
-      },
-      "global_settings": {
+        "description": "Settings that apply to all symbols. Symbols are added, changed and removed from the integration page.",
         "data": {
           "scan_interval_mode": "Update schedule",
           "scan_interval": "Scan interval",
@@ -84,7 +72,6 @@
       }
     },
     "error": {
-      "required": "Enter at least one symbol.",
       "invalid_scan_interval": "Scan interval must be at least 30 seconds."
     }
   }

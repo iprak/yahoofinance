@@ -7,11 +7,7 @@ import probatio
 
 from homeassistant import config_entries
 from homeassistant.components import persistent_notification
-from homeassistant.config_entries import (
-    ConfigSubentry,
-    ConfigSubentryFlow,
-    SubentryFlowResult,
-)
+from homeassistant.config_entries import ConfigSubentryFlow, SubentryFlowResult
 from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import config_validation as cv, selector
@@ -73,11 +69,12 @@ def _format_symbols(symbols: list[Any] | tuple[Any, ...] | str) -> str:
     return ", ".join(dict.fromkeys(formatted))
 
 
-def _normalize_symbols(
-    symbols: Any,
-    existing_symbols: list[Any] | tuple[Any, ...] | None = None,
-) -> list[Any]:
-    """Normalize a symbol text field and preserve per-symbol settings."""
+def _normalize_symbols(symbols: Any) -> list[Any]:
+    """Normalize a symbol field or a YAML symbol list.
+
+    Symbols are upper-cased and de-duplicated. Entries given as a dict (YAML
+    symbols with per-symbol settings) keep their settings.
+    """
     if isinstance(symbols, str):
         parsed_symbols = [
             symbol.strip() for symbol in symbols.split(",") if symbol.strip()
@@ -85,37 +82,21 @@ def _normalize_symbols(
     else:
         parsed_symbols = list(symbols)
 
-    existing_by_symbol: dict[str, Any] = {}
-    for existing in existing_symbols or []:
-        if isinstance(existing, dict):
-            existing_by_symbol[str(existing["symbol"]).upper()] = dict(existing)
-        else:
-            existing_by_symbol[str(existing).upper()] = str(existing).upper()
-
-    normalized = []
-    seen = set()
+    normalized: list[Any] = []
+    seen: set[str] = set()
     for parsed in parsed_symbols:
-        parsed_dict = dict(parsed) if isinstance(parsed, dict) else None
-        symbol = (
-            str(parsed_dict["symbol"]).upper()
-            if parsed_dict is not None
-            else str(parsed).upper()
-        )
-        if symbol in seen:
+        if isinstance(parsed, dict):
+            entry: Any = dict(parsed)
+            symbol = str(entry["symbol"]).strip().upper()
+            entry["symbol"] = symbol
+        else:
+            symbol = str(parsed).strip().upper()
+            entry = symbol
+
+        if not symbol or symbol in seen:
             continue
         seen.add(symbol)
-
-        existing = existing_by_symbol.get(symbol)
-        if isinstance(existing, dict):
-            existing["symbol"] = symbol
-            normalized.append(existing)
-        elif existing is not None:
-            normalized.append(symbol)
-        elif parsed_dict is not None:
-            parsed_dict["symbol"] = symbol
-            normalized.append(parsed_dict)
-        else:
-            normalized.append(symbol)
+        normalized.append(entry)
     return normalized
 
 
@@ -514,64 +495,18 @@ class YahooFinanceSymbolSubentryFlow(ConfigSubentryFlow):
 
 
 class YahooFinanceOptionsFlow(config_entries.OptionsFlow):
-    """Handle Yahoo Finance options."""
+    """Handle Yahoo Finance options.
 
-    _working_data: dict[str, Any]
+    Only the integration-wide settings live here. Symbols are managed as symbol
+    subentries so that there is a single place that adds, changes and removes them.
+    """
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Show the options menu."""
-        self._working_data = dict(self.config_entry.data)
-        self._working_data.update(self.config_entry.options)
-
-        # Symbols are only ever read from the subentries.
-        working_symbols: list[Any] = []
-        for subentry in self.config_entry.subentries.values():
-            if subentry.subentry_type != SUBENTRY_TYPE_SYMBOL:
-                continue
-            symbol = str(subentry.data.get("symbol") or subentry.title).upper()
-            data = dict(subentry.data)
-            data.pop("symbol", None)
-            working_symbols.append({"symbol": symbol, **data} if data else symbol)
-        self._working_data[CONF_SYMBOLS] = working_symbols
-        return self._show_menu()
-
-    def _show_menu(self) -> FlowResult:
-        """Show available settings sections."""
-        return self.async_show_menu(
-            step_id="init",
-            menu_options=["symbols", "global_settings", "finish"],
-        )
-
-    async def async_step_symbols(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Add or remove symbols."""
-        existing_symbols = self._working_data.get(CONF_SYMBOLS, [])
-        if user_input is not None:
-            symbols = _normalize_symbols(
-                user_input[CONF_SYMBOLS],
-                existing_symbols,
-            )
-            if not symbols:
-                return self.async_show_form(
-                    step_id="symbols",
-                    data_schema=_symbols_schema(_format_symbols(existing_symbols)),
-                    errors={CONF_SYMBOLS: "required"},
-                )
-            self._working_data[CONF_SYMBOLS] = symbols
-            return self._show_menu()
-
-        return self.async_show_form(
-            step_id="symbols",
-            data_schema=_symbols_schema(_format_symbols(existing_symbols)),
-        )
-
-    async def async_step_global_settings(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
         """Edit integration-wide settings."""
+        current = {**self.config_entry.data, **self.config_entry.options}
+
         if user_input is not None:
             updates = dict(user_input)
             interval_mode = updates.pop(CONF_SCAN_INTERVAL_MODE)
@@ -583,69 +518,15 @@ class YahooFinanceOptionsFlow(config_entries.OptionsFlow):
                 )
             except probatio.Invalid:
                 return self.async_show_form(
-                    step_id="global_settings",
-                    data_schema=_global_options_schema(self._working_data),
+                    step_id="init",
+                    data_schema=_global_options_schema(current),
                     errors={CONF_SCAN_INTERVAL: "invalid_scan_interval"},
                 )
-            self._working_data.update(updates)
-            return self._show_menu()
+            return self.async_create_entry(
+                title="", data={**self.config_entry.options, **updates}
+            )
 
         return self.async_show_form(
-            step_id="global_settings",
-            data_schema=_global_options_schema(self._working_data),
+            step_id="init",
+            data_schema=_global_options_schema(current),
         )
-
-    async def async_step_finish(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Save the settings."""
-        symbols = self._working_data.get(CONF_SYMBOLS, [])
-        desired_symbols: set[str] = set()
-        existing_by_symbol = {
-            str(subentry.data.get("symbol") or subentry.title).upper(): subentry
-            for subentry in self.config_entry.subentries.values()
-            if subentry.subentry_type == SUBENTRY_TYPE_SYMBOL
-        }
-        for symbol_config in symbols:
-            if isinstance(symbol_config, dict):
-                symbol = str(symbol_config["symbol"]).upper()
-                data = dict(symbol_config)
-            else:
-                symbol = str(symbol_config).upper()
-                data = {"symbol": symbol}
-            desired_symbols.add(symbol)
-            existing = existing_by_symbol.get(symbol)
-            if existing is None:
-                self.hass.config_entries.async_add_subentry(
-                    self.config_entry,
-                    ConfigSubentry(
-                        data=data,
-                        subentry_type=SUBENTRY_TYPE_SYMBOL,
-                        title=symbol,
-                        unique_id=symbol,
-                    ),
-                )
-            else:
-                updated_data = dict(existing.data)
-                updated_data.update(data)
-                updated_data["symbol"] = symbol
-                self.hass.config_entries.async_update_subentry(
-                    self.config_entry,
-                    existing,
-                    title=symbol,
-                    unique_id=symbol,
-                    data=updated_data,
-                )
-
-        for subentry in list(self.config_entry.subentries.values()):
-            if (
-                subentry.subentry_type == SUBENTRY_TYPE_SYMBOL
-                and str(subentry.data.get("symbol") or subentry.title).upper()
-                not in desired_symbols
-            ):
-                self.hass.config_entries.async_remove_subentry(
-                    self.config_entry, subentry.subentry_id
-                )
-        # Symbols live in the subentries, keep them out of the options.
-        options = {k: v for k, v in self._working_data.items() if k != CONF_SYMBOLS}
-        return self.async_create_entry(title="", data=options)
