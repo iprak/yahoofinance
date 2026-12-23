@@ -1,7 +1,6 @@
 """Tests for the Yahoo Finance config flow."""
 
 from datetime import timedelta
-from unittest.mock import patch
 
 import probatio
 import pytest
@@ -24,15 +23,13 @@ from custom_components.yahoofinance.const import (
     CONF_TARGET_CURRENCY,
     DOMAIN,
     SUBENTRY_TYPE_SYMBOL,
+    YAML_DEPRECATED_ISSUE_ID,
     YAML_IMPORT_UNIQUE_ID,
-    YAML_MIGRATION_NOTIFICATION_ID,
-    YAML_MIGRATION_NOTIFICATION_MESSAGE,
-    YAML_MIGRATION_NOTIFICATION_TITLE,
 )
 from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
 
 
 async def test_user_flow(hass: HomeAssistant) -> None:
@@ -197,34 +194,29 @@ async def test_symbol_subentry_reconfigure_keeps_the_symbol(
 
 async def test_yaml_import(hass: HomeAssistant) -> None:
     """Test importing expanded YAML configuration."""
-    with patch(
-        "custom_components.yahoofinance.config_flow.persistent_notification.async_create"
-    ) as mock_notify:
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": "import"},
-            data={
-                CONF_SYMBOLS: [
-                    {"symbol": "xyz", "scan_interval": "manual"},
-                    "abc",
-                ],
-                CONF_SCAN_INTERVAL: timedelta(hours=1),
-            },
-        )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "import"},
+        data={
+            CONF_SYMBOLS: [
+                {"symbol": "xyz", "scan_interval": "manual"},
+                "abc",
+            ],
+            CONF_SCAN_INTERVAL: timedelta(hours=1),
+        },
+    )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == YAML_IMPORT_UNIQUE_ID
-    assert result["data"][CONF_SYMBOLS] == [
-        {"symbol": "XYZ", "scan_interval": "manual"},
-        "ABC",
-    ]
+    entry = result["result"]
+    assert entry.unique_id == YAML_IMPORT_UNIQUE_ID
+    # Symbols are stored only as symbol subentries.
+    assert CONF_SYMBOLS not in result["data"]
+    assert {sub.unique_id: dict(sub.data) for sub in entry.subentries.values()} == {
+        "XYZ": {"symbol": "XYZ", "scan_interval": "manual"},
+        "ABC": {"symbol": "ABC"},
+    }
     assert result["data"][CONF_SCAN_INTERVAL] == 3600
-    mock_notify.assert_called_once_with(
-        hass,
-        YAML_MIGRATION_NOTIFICATION_MESSAGE,
-        title=YAML_MIGRATION_NOTIFICATION_TITLE,
-        notification_id=YAML_MIGRATION_NOTIFICATION_ID,
-    )
+    assert ir.async_get(hass).async_get_issue(DOMAIN, YAML_DEPRECATED_ISSUE_ID)
 
     duplicate = await hass.config_entries.flow.async_init(
         DOMAIN,

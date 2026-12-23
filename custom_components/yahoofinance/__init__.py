@@ -10,7 +10,6 @@ import aiohttp
 import probatio
 
 from homeassistant import config_entries
-from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_SCAN_INTERVAL, SERVICE_RELOAD, Platform
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, ServiceCall, callback
@@ -56,12 +55,10 @@ from .const import (
     RELOAD_DEBOUNCE_DELAY,
     SERVICE_REFRESH,
     SUBENTRY_TYPE_SYMBOL,
-    YAML_MIGRATION_NOTIFICATION_ID,
-    YAML_MIGRATION_NOTIFICATION_MESSAGE,
-    YAML_MIGRATION_NOTIFICATION_TITLE,
 )
 from .coordinator import CrumbCoordinator, YahooSymbolUpdateCoordinator
 from .dataclasses import SymbolDefinition, scan_interval_key
+from .issues import async_create_yaml_deprecated_issue
 
 type YahooFinanceConfigEntry = ConfigEntry[
     dict[int | str, YahooSymbolUpdateCoordinator]
@@ -221,20 +218,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 ),
                 name=f"{DOMAIN} YAML import",
             )
-        elif any(entry.source == config_entries.SOURCE_IMPORT for entry in entries):
-            persistent_notification.async_create(
-                hass,
-                YAML_MIGRATION_NOTIFICATION_MESSAGE,
-                title=YAML_MIGRATION_NOTIFICATION_TITLE,
-                notification_id=YAML_MIGRATION_NOTIFICATION_ID,
-            )
         else:
-            LOGGER.warning(
-                "The `%s:` section in the YAML configuration is ignored because the "
-                "integration is already configured from the UI. Remove the section "
-                "from the YAML configuration",
-                DOMAIN,
-            )
+            # Imported earlier, or the integration was set up from the UI. Either
+            # way the YAML section has no effect any more.
+            async_create_yaml_deprecated_issue(hass)
     return True
 
 
@@ -345,13 +332,9 @@ async def async_unload_entry(
     hass: HomeAssistant, entry: YahooFinanceConfigEntry
 ) -> bool:
     """Unload a Yahoo Finance config entry."""
-    unload_ok = await hass.config_entries.async_unload_platforms(
-        entry, [Platform.SENSOR]
-    )
-    if unload_ok:
-        for coordinator in entry.runtime_data.values():
-            await coordinator.async_shutdown()
-    return unload_ok
+    # The coordinators are created with this config entry, so Home Assistant shuts
+    # them down when the entry unloads.
+    return await hass.config_entries.async_unload_platforms(entry, [Platform.SENSOR])
 
 
 async def _async_setup_coordinators(
@@ -403,9 +386,10 @@ async def _async_setup_coordinators(
         raise ConfigEntryNotReady(f"Unable to get crumb: {ex}") from ex
 
     if crumb is None:
-        delay = crumb_coordinator.retry_duration
-        LOGGER.warning("Unable to get crumb, re-trying in %d seconds", delay)
-        raise ConfigEntryNotReady("Unable to get crumb", retry_after=delay)
+        # Home Assistant logs the retry, so there is no need to log it here.
+        raise ConfigEntryNotReady(
+            "Unable to get crumb", retry_after=crumb_coordinator.retry_duration
+        )
 
     include_overnight_values = domain_config.get(
         CONF_INCLUDE_OVERNIGHT_VALUES, DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES

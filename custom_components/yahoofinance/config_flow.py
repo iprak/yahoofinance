@@ -7,7 +7,6 @@ from typing import Any
 import probatio
 
 from homeassistant import config_entries
-from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigSubentryFlow, SubentryFlowResult
 from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.data_entry_flow import FlowResult
@@ -46,10 +45,8 @@ from .const import (
     MINIMUM_SCAN_INTERVAL,
     SUBENTRY_TYPE_SYMBOL,
     YAML_IMPORT_UNIQUE_ID,
-    YAML_MIGRATION_NOTIFICATION_ID,
-    YAML_MIGRATION_NOTIFICATION_MESSAGE,
-    YAML_MIGRATION_NOTIFICATION_TITLE,
 )
+from .issues import async_create_yaml_deprecated_issue
 from .symbols import symbol_subentries_data
 
 CONF_SCAN_INTERVAL_MODE = "scan_interval_mode"
@@ -410,12 +407,7 @@ class YahooFinanceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         data = dict(import_config)
         data.pop(CONF_SYMBOLS, None)
         data[CONF_SCAN_INTERVAL] = interval
-        persistent_notification.async_create(
-            self.hass,
-            YAML_MIGRATION_NOTIFICATION_MESSAGE,
-            title=YAML_MIGRATION_NOTIFICATION_TITLE,
-            notification_id=YAML_MIGRATION_NOTIFICATION_ID,
-        )
+        async_create_yaml_deprecated_issue(self.hass)
         return self.async_create_entry(
             title="Yahoo Finance",
             data=data,
