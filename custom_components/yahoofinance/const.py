@@ -227,6 +227,8 @@ SERVICE_REFRESH: Final = "refresh_symbols"
 YAML_IMPORT_UNIQUE_ID: Final = "legacy_yaml"
 YAML_DEPRECATED_ISSUE_ID: Final = "deprecated_yaml"
 """Repair issue shown while a `yahoofinance:` YAML section is present."""
+YAML_INVALID_ISSUE_ID: Final = "invalid_yaml"
+"""Repair issue shown when the `yahoofinance:` YAML section cannot be imported."""
 
 DEFAULT_SCAN_INTERVAL: Final = timedelta(hours=6)
 MANUAL_SCAN_INTERVAL: Final = "manual"

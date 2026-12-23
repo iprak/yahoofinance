@@ -58,7 +58,7 @@ from .const import (
 )
 from .coordinator import CrumbCoordinator, YahooSymbolUpdateCoordinator
 from .dataclasses import SymbolDefinition, scan_interval_key
-from .issues import async_create_yaml_deprecated_issue
+from .issues import async_create_yaml_deprecated_issue, async_create_yaml_invalid_issue
 
 type YahooFinanceConfigEntry = ConfigEntry[
     dict[int | str, YahooSymbolUpdateCoordinator]
@@ -95,64 +95,69 @@ COMPLEX_SYMBOL_SCHEMA = probatio.All(
     ),
 )
 
-CONFIG_SCHEMA = probatio.Schema(
+YAML_DOMAIN_SCHEMA = probatio.Schema(
     {
-        DOMAIN: probatio.Schema(
-            {
-                probatio.Required(CONF_SYMBOLS): probatio.All(
-                    probatio.EnsureList(),
-                    [probatio.Any(BASIC_SYMBOL_SCHEMA, COMPLEX_SYMBOL_SCHEMA)],
-                ),
-                probatio.Optional(
-                    CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL
-                ): SCAN_INTERVAL_SCHEMA,
-                probatio.Optional(CONF_TARGET_CURRENCY): probatio.All(
-                    cv.string, probatio.Upper
-                ),
-                probatio.Optional(
-                    CONF_SHOW_TRENDING_ICON, default=DEFAULT_CONF_SHOW_TRENDING_ICON
-                ): cv.boolean,
-                probatio.Optional(
-                    CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT,
-                    default=DEFAULT_CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT,
-                ): cv.boolean,
-                probatio.Optional(
-                    CONF_DECIMAL_PLACES, default=DEFAULT_CONF_DECIMAL_PLACES
-                ): probatio.Coerce(int),
-                probatio.Optional(
-                    CONF_INCLUDE_FIFTY_DAY_VALUES,
-                    default=DEFAULT_CONF_INCLUDE_FIFTY_DAY_VALUES,
-                ): cv.boolean,
-                probatio.Optional(
-                    CONF_INCLUDE_OVERNIGHT_VALUES,
-                    default=DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES,
-                ): cv.boolean,
-                probatio.Optional(
-                    CONF_INCLUDE_POST_VALUES, default=DEFAULT_CONF_INCLUDE_POST_VALUES
-                ): cv.boolean,
-                probatio.Optional(
-                    CONF_INCLUDE_PRE_VALUES, default=DEFAULT_CONF_INCLUDE_PRE_VALUES
-                ): cv.boolean,
-                probatio.Optional(
-                    CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
-                    default=DEFAULT_CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
-                ): cv.boolean,
-                probatio.Optional(
-                    CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES,
-                    default=DEFAULT_CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES,
-                ): cv.boolean,
-                probatio.Optional(
-                    CONF_INCLUDE_DIVIDEND_VALUES,
-                    default=DEFAULT_CONF_INCLUDE_DIVIDEND_VALUES,
-                ): cv.boolean,
-                probatio.Optional(
-                    CONF_SHOW_OFF_MARKET_VALUES,
-                    default=DEFAULT_CONF_SHOW_OFF_MARKET_VALUES,
-                ): cv.boolean,
-            }
-        )
-    },
-    # The complete HA configuration is passed down to`async_setup`, allow the extra keys.
+        probatio.Required(CONF_SYMBOLS): probatio.All(
+            probatio.EnsureList(),
+            [probatio.Any(BASIC_SYMBOL_SCHEMA, COMPLEX_SYMBOL_SCHEMA)],
+        ),
+        probatio.Optional(
+            CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL
+        ): SCAN_INTERVAL_SCHEMA,
+        probatio.Optional(CONF_TARGET_CURRENCY): probatio.All(
+            cv.string, probatio.Upper
+        ),
+        probatio.Optional(
+            CONF_SHOW_TRENDING_ICON, default=DEFAULT_CONF_SHOW_TRENDING_ICON
+        ): cv.boolean,
+        probatio.Optional(
+            CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT,
+            default=DEFAULT_CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT,
+        ): cv.boolean,
+        probatio.Optional(
+            CONF_DECIMAL_PLACES, default=DEFAULT_CONF_DECIMAL_PLACES
+        ): probatio.Coerce(int),
+        probatio.Optional(
+            CONF_INCLUDE_FIFTY_DAY_VALUES,
+            default=DEFAULT_CONF_INCLUDE_FIFTY_DAY_VALUES,
+        ): cv.boolean,
+        probatio.Optional(
+            CONF_INCLUDE_OVERNIGHT_VALUES,
+            default=DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES,
+        ): cv.boolean,
+        probatio.Optional(
+            CONF_INCLUDE_POST_VALUES, default=DEFAULT_CONF_INCLUDE_POST_VALUES
+        ): cv.boolean,
+        probatio.Optional(
+            CONF_INCLUDE_PRE_VALUES, default=DEFAULT_CONF_INCLUDE_PRE_VALUES
+        ): cv.boolean,
+        probatio.Optional(
+            CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
+            default=DEFAULT_CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
+        ): cv.boolean,
+        probatio.Optional(
+            CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES,
+            default=DEFAULT_CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES,
+        ): cv.boolean,
+        probatio.Optional(
+            CONF_INCLUDE_DIVIDEND_VALUES,
+            default=DEFAULT_CONF_INCLUDE_DIVIDEND_VALUES,
+        ): cv.boolean,
+        probatio.Optional(
+            CONF_SHOW_OFF_MARKET_VALUES,
+            default=DEFAULT_CONF_SHOW_OFF_MARKET_VALUES,
+        ): cv.boolean,
+    }
+)
+"""Validates the content of the legacy `yahoofinance:` YAML section before import."""
+
+# The YAML section is only read for a one-time import. It is not validated here:
+# a failing CONFIG_SCHEMA stops the whole integration from loading, including the
+# config entry that a previous import created. YAML_DOMAIN_SCHEMA is applied in
+# async_setup, only when the section is actually imported.
+CONFIG_SCHEMA = probatio.Schema(
+    {probatio.Optional(DOMAIN): object},
+    # The complete HA configuration is passed down to `async_setup`, allow the extra keys.
     extra=probatio.ALLOW_EXTRA,
 )
 
@@ -210,11 +215,20 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         # section is ignored and the entry is managed from the UI.
         entries = hass.config_entries.async_entries(DOMAIN)
         if not entries:
+            try:
+                yaml_config = YAML_DOMAIN_SCHEMA(config[DOMAIN])
+            except probatio.Invalid as err:
+                # Do not fail the integration setup: the user can still set it up
+                # from the UI. The issue explains why nothing was imported.
+                LOGGER.error("Yahoo Finance YAML configuration not imported: %s", err)
+                async_create_yaml_invalid_issue(hass, str(err))
+                return True
+
             hass.async_create_task(
                 hass.config_entries.flow.async_init(
                     DOMAIN,
                     context={"source": config_entries.SOURCE_IMPORT},
-                    data=config[DOMAIN],
+                    data=yaml_config,
                 ),
                 name=f"{DOMAIN} YAML import",
             )

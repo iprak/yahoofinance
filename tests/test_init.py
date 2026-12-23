@@ -46,6 +46,7 @@ from custom_components.yahoofinance.const import (
     SERVICE_REFRESH,
     SUBENTRY_TYPE_SYMBOL,
     YAML_DEPRECATED_ISSUE_ID,
+    YAML_INVALID_ISSUE_ID,
 )
 from custom_components.yahoofinance.dataclasses import SymbolDefinition
 from homeassistant.config_entries import ConfigEntryState
@@ -106,8 +107,51 @@ def make_mock_coordinator(*, last_update_success: bool = True) -> MagicMock:
 async def test_invalid_global_scan_interval(
     hass: HomeAssistant, domain_config, enable_custom_integrations: None
 ) -> None:
-    """Check for invalid scan_interval."""
-    assert await async_setup_component(hass, DOMAIN, {DOMAIN: domain_config}) is False
+    """Invalid YAML is not imported, but does not fail the integration setup."""
+    with patch.object(hass.config_entries.flow, "async_init") as mock_flow:
+        assert (
+            await async_setup_component(hass, DOMAIN, {DOMAIN: domain_config}) is True
+        )
+
+    mock_flow.assert_not_called()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, YAML_INVALID_ISSUE_ID)
+
+
+async def test_invalid_yaml_does_not_block_existing_entry(
+    hass: HomeAssistant, enable_custom_integrations: None
+) -> None:
+    """A broken leftover YAML section does not stop an existing entry from loading."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        subentries_data=[
+            {
+                "data": {"symbol": TEST_SYMBOL},
+                "subentry_type": SUBENTRY_TYPE_SYMBOL,
+                "title": TEST_SYMBOL,
+                "unique_id": TEST_SYMBOL,
+            }
+        ],
+    )
+    entry.add_to_hass(hass)
+
+    with (
+        patch(YSUC, side_effect=lambda *_a, **_k: make_mock_coordinator()),
+        patch(f"{YCC}.try_get_crumb_cookies", AsyncMock(return_value=TEST_CRUMB)),
+        patch.object(
+            hass.config_entries, "async_forward_entry_setups", AsyncMock()
+        ),
+    ):
+        # `symbols` is required by the YAML schema.
+        assert await async_setup_component(
+            hass, DOMAIN, {DOMAIN: {CONF_SCAN_INTERVAL: "a"}}
+        )
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    issue_registry = ir.async_get(hass)
+    assert issue_registry.async_get_issue(DOMAIN, YAML_DEPRECATED_ISSUE_ID)
+    assert issue_registry.async_get_issue(DOMAIN, YAML_INVALID_ISSUE_ID) is None
 
 
 @pytest.mark.parametrize(

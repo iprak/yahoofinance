@@ -273,6 +273,7 @@ An existing `yahoofinance:` section in `configuration.yaml` is imported automati
 * Once the entry exists, changes to the YAML are ignored. Edit the entry from the UI and remove the `yahoofinance:` section from `configuration.yaml` to complete the migration. A repair issue (**Settings > System > Repairs**) reminds you of this until the section is removed.
 * If the imported entry is deleted while the YAML section is still present, the YAML is imported again on the next restart.
 * If the integration was already set up from the UI, the YAML section is ignored and the same repair issue is shown.
+* If the YAML section is invalid, nothing is imported and a repair issue shows the error. An existing entry keeps working.
 
 ## Services
 

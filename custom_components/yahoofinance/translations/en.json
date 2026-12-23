@@ -86,6 +86,10 @@
     "deprecated_yaml": {
       "title": "The Yahoo Finance YAML configuration is no longer used",
       "description": "Yahoo Finance is configured from the UI. The `yahoofinance:` section in `configuration.yaml` is only used for a one-time import when the integration is not set up yet, so it no longer has any effect.\n\nRemove the `yahoofinance:` section from `configuration.yaml` and restart Home Assistant. Symbols and settings are managed from the integration page under **Settings > Devices & services**."
+    },
+    "invalid_yaml": {
+      "title": "The Yahoo Finance YAML configuration could not be imported",
+      "description": "The `yahoofinance:` section in `configuration.yaml` is invalid, so it was not imported: {error}\n\nSet up Yahoo Finance from the UI under **Settings > Devices & services** and remove the `yahoofinance:` section, or fix the section and restart Home Assistant to import it."
     }
   }
 }
