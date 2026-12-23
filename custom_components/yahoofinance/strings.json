@@ -30,8 +30,8 @@
           }
         },
         "reconfigure": {
+          "description": "Settings for {symbol}. The symbol cannot be changed; delete this symbol and add a new one instead.",
           "data": {
-            "symbol": "Symbol",
             "target_currency": "Target currency",
             "no_unit": "Hide the unit of measurement",
             "symbol_scan_interval_mode": "Update schedule",

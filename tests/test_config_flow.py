@@ -153,6 +153,47 @@ async def test_symbol_subentry_flow_adds_symbol(hass: HomeAssistant) -> None:
     }
 
 
+async def test_symbol_subentry_reconfigure_keeps_the_symbol(
+    hass: HomeAssistant,
+) -> None:
+    """Reconfiguring changes the settings but never the symbol, its identity."""
+    created = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "user"},
+    )
+    created = await hass.config_entries.flow.async_configure(
+        created["flow_id"],
+        {CONF_SYMBOLS: "abc"},
+    )
+    entry = created["result"]
+    subentry = next(iter(entry.subentries.values()))
+
+    flow = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_TYPE_SYMBOL),
+        context={"source": "reconfigure", "subentry_id": subentry.subentry_id},
+    )
+    assert flow["type"] is FlowResultType.FORM
+    assert flow["step_id"] == "reconfigure"
+    assert flow["description_placeholders"] == {"symbol": "ABC"}
+    assert "symbol" not in flow["data_schema"].schema
+
+    flow = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"],
+        {CONF_NO_UNIT: True, CONF_SYMBOL_SCAN_INTERVAL_MODE: "manual"},
+    )
+
+    assert flow["type"] is FlowResultType.ABORT
+    assert flow["reason"] == "reconfigure_successful"
+    updated = entry.subentries[subentry.subentry_id]
+    assert updated.title == "ABC"
+    assert updated.unique_id == "ABC"
+    assert updated.data == {
+        "symbol": "ABC",
+        CONF_NO_UNIT: True,
+        CONF_SCAN_INTERVAL: "manual",
+    }
+
+
 async def test_yaml_import(hass: HomeAssistant) -> None:
     """Test importing expanded YAML configuration."""
     with patch(
