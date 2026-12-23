@@ -662,9 +662,9 @@ async def test_refresh_symbols_service_refreshes_entries_sharing_an_interval(
 
     await hass.services.async_call(DOMAIN, SERVICE_REFRESH, {}, blocking=True)
 
-    coord_a.async_refresh.assert_awaited_once()
-    coord_b.async_refresh.assert_awaited_once()
-    coord_c.async_refresh.assert_awaited_once()
+    coord_a.async_request_refresh.assert_awaited_once()
+    coord_b.async_request_refresh.assert_awaited_once()
+    coord_c.async_request_refresh.assert_awaited_once()
 
 
 async def test_refresh_symbols_service_skips_entries_that_are_not_loaded(
@@ -684,7 +684,8 @@ async def test_refresh_symbols_service_skips_entries_that_are_not_loaded(
 
     await hass.services.async_call(DOMAIN, SERVICE_REFRESH, {}, blocking=True)
 
-    coordinator.async_refresh.assert_awaited_once()
+    coordinator.async_request_refresh.assert_awaited_once()
+    coordinator.async_refresh.assert_not_awaited()
 
 
 async def test_refresh_symbols_service_without_entries(
