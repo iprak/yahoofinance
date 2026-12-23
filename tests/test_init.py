@@ -45,9 +45,7 @@ from custom_components.yahoofinance.const import (
     RELOAD_DEBOUNCE_DELAY,
     SERVICE_REFRESH,
     SUBENTRY_TYPE_SYMBOL,
-    YAML_MIGRATION_NOTIFICATION_ID,
-    YAML_MIGRATION_NOTIFICATION_MESSAGE,
-    YAML_MIGRATION_NOTIFICATION_TITLE,
+    YAML_DEPRECATED_ISSUE_ID,
 )
 from custom_components.yahoofinance.dataclasses import SymbolDefinition
 from homeassistant.config_entries import ConfigEntryState
@@ -55,7 +53,7 @@ from homeassistant.const import CONF_SCAN_INTERVAL, SERVICE_RELOAD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -544,21 +542,26 @@ async def test_existing_yaml_import_is_not_repeated(
     )
     assert imported["type"] is FlowResultType.CREATE_ENTRY
 
-    with (
-        patch.object(hass.config_entries.flow, "async_init") as mock_flow,
-        patch(
-            "custom_components.yahoofinance.persistent_notification.async_create"
-        ) as mock_notify,
-    ):
+    issue_registry = ir.async_get(hass)
+    issue_registry.async_delete(DOMAIN, YAML_DEPRECATED_ISSUE_ID)
+
+    with patch.object(hass.config_entries.flow, "async_init") as mock_flow:
         assert await async_setup_yahoofinance(hass, SAMPLE_CONFIG) is True
 
     mock_flow.assert_not_called()
-    mock_notify.assert_called_once_with(
-        hass,
-        YAML_MIGRATION_NOTIFICATION_MESSAGE,
-        title=YAML_MIGRATION_NOTIFICATION_TITLE,
-        notification_id=YAML_MIGRATION_NOTIFICATION_ID,
-    )
+    # The YAML section has no effect any more, so the repair issue is raised again.
+    assert issue_registry.async_get_issue(DOMAIN, YAML_DEPRECATED_ISSUE_ID)
+
+
+async def test_yaml_is_not_imported_over_a_ui_entry(hass: HomeAssistant) -> None:
+    """With an entry set up from the UI, the YAML section is ignored."""
+    MockConfigEntry(domain=DOMAIN, source="user", data={}).add_to_hass(hass)
+
+    with patch.object(hass.config_entries.flow, "async_init") as mock_flow:
+        assert await async_setup_yahoofinance(hass, SAMPLE_CONFIG) is True
+
+    mock_flow.assert_not_called()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, YAML_DEPRECATED_ISSUE_ID)
 
 
 async def test_refresh_symbols_service(

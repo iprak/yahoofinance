@@ -270,9 +270,9 @@ The integration is configured from the UI (**Settings > Devices & services > Add
 
 An existing `yahoofinance:` section in `configuration.yaml` is imported automatically, but only when the integration is not configured yet:
 
-* Once the entry exists, changes to the YAML are ignored. Edit the entry from the UI and remove the `yahoofinance:` section from `configuration.yaml` to complete the migration.
+* Once the entry exists, changes to the YAML are ignored. Edit the entry from the UI and remove the `yahoofinance:` section from `configuration.yaml` to complete the migration. A repair issue (**Settings > System > Repairs**) reminds you of this until the section is removed.
 * If the imported entry is deleted while the YAML section is still present, the YAML is imported again on the next restart.
-* If the integration was already set up from the UI, the YAML section is ignored and a warning is logged.
+* If the integration was already set up from the UI, the YAML section is ignored and the same repair issue is shown.
 
 ## Services
 
