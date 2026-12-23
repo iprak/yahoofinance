@@ -9,9 +9,10 @@ import pytest
 from custom_components.yahoofinance.config_flow import (
     CONF_SCAN_INTERVAL_MODE,
     CONF_SYMBOL_SCAN_INTERVAL_MODE,
+    _duration_selector_value,
     _format_symbols,
     _global_options_schema,
-    _duration_selector_value,
+    _is_valid_symbol,
     _normalize_symbols,
     _scan_interval_seconds,
     _symbol_subentry_schema,
@@ -481,3 +482,99 @@ async def test_options_flow_rejects_interval_below_minimum(
     assert flow["type"] is FlowResultType.FORM
     assert flow["step_id"] == "init"
     assert flow["errors"] == {CONF_SCAN_INTERVAL: "invalid_scan_interval"}
+
+
+@pytest.mark.parametrize(
+    ("symbol", "valid"),
+    [
+        ("AAPL", True),
+        ("^GSPC", True),
+        ("EURUSD=X", True),
+        ("BRK-B", True),
+        ("RBOT.L", True),
+        ("", False),
+        ("AAPL MSFT", False),
+        ("AAPL,MSFT", False),
+        ("AAPL&X=1", False),
+        ("A/B", False),
+        ("A%20B", False),
+    ],
+)
+def test_is_valid_symbol(symbol: str, valid: bool) -> None:
+    """Symbols are joined into the quote URL unescaped, so separators are rejected."""
+    assert _is_valid_symbol(symbol) is valid
+
+
+async def test_user_flow_splits_symbols_on_whitespace(hass: HomeAssistant) -> None:
+    """Symbols can be separated by commas, whitespace or both."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "user"},
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_SYMBOLS: "aapl msft,ibm"},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert {sub.unique_id for sub in result["result"].subentries.values()} == {
+        "AAPL",
+        "MSFT",
+        "IBM",
+    }
+
+
+async def test_user_flow_rejects_invalid_symbol(hass: HomeAssistant) -> None:
+    """A symbol with URL-reserved characters is reported on the symbols field."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "user"},
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_SYMBOLS: "aapl&x=1"},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_SYMBOLS: "invalid_symbol"}
+
+
+@pytest.mark.parametrize(
+    ("user_input", "errors"),
+    [
+        ({"symbol": "a/b"}, {"symbol": "invalid_symbol"}),
+        (
+            {"symbol": "xyz", CONF_TARGET_CURRENCY: "euro"},
+            {CONF_TARGET_CURRENCY: "invalid_currency"},
+        ),
+        (
+            {"symbol": "xyz", CONF_TARGET_CURRENCY: "e1r"},
+            {CONF_TARGET_CURRENCY: "invalid_currency"},
+        ),
+    ],
+)
+async def test_symbol_subentry_flow_rejects_invalid_input(
+    hass: HomeAssistant, user_input: dict, errors: dict
+) -> None:
+    """Invalid symbols and currency codes are reported on their own field."""
+    created = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "user"},
+    )
+    created = await hass.config_entries.flow.async_configure(
+        created["flow_id"],
+        {CONF_SYMBOLS: "abc"},
+    )
+    entry = created["result"]
+
+    flow = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_TYPE_SYMBOL),
+        context={"source": "user"},
+    )
+    flow = await hass.config_entries.subentries.async_configure(
+        flow["flow_id"], user_input
+    )
+
+    assert flow["type"] is FlowResultType.FORM
+    assert flow["errors"] == errors
+    assert [sub.unique_id for sub in entry.subentries.values()] == ["ABC"]
