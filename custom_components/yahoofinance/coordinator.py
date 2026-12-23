@@ -171,10 +171,13 @@ class CrumbCoordinator:
 
         except TimeoutError as ex:
             LOGGER.error("Timed out accessing initial url. %s", ex)
+            return None
         except aiohttp.ClientError as ex:
             LOGGER.error("Error accessing initial url. %s", ex)
+            return None
         except Exception as ex:  # noqa: BLE001
             LOGGER.error("Unexpected error accessing initial url. %s", ex)
+            return None
 
         return ConsentData()
 
