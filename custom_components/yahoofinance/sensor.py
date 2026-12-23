@@ -4,7 +4,7 @@ https://github.com/iprak/yahoofinance
 """
 
 from collections.abc import Mapping
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -50,7 +50,6 @@ from .const import (
     DEFAULT_CONF_NO_UNIT,
     DEFAULT_CURRENCY,
     DEFAULT_NUMERIC_DATA_GROUP,
-    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     LOGGER,
     NUMERIC_DATA_GROUPS,
@@ -60,7 +59,7 @@ from .const import (
     YAHOO_QUOTE_URL,
 )
 from .coordinator import YahooSymbolUpdateCoordinator
-from .dataclasses import SymbolDefinition, scan_interval_key
+from .dataclasses import SymbolDefinition, resolve_scan_interval, scan_interval_key
 
 ENTITY_ID_FORMAT = SENSOR_DOMAIN + "." + DOMAIN + "_{}"
 
@@ -88,14 +87,9 @@ async def async_setup_entry(
 
     sensors_by_subentry: dict[str, list[YahooFinanceSensor]] = {}
     for subentry_id, symbol in symbol_definitions:
-        interval = symbol.scan_interval
-        if symbol.scan_interval is None:
-            interval = domain_config.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
-        if isinstance(interval, (int, float)):
-            interval = timedelta(seconds=interval)
-        if interval is None:
-            interval = DEFAULT_SCAN_INTERVAL
-        symbol.scan_interval = interval
+        symbol.scan_interval = resolve_scan_interval(
+            symbol.scan_interval, domain_config.get(CONF_SCAN_INTERVAL)
+        )
 
         sensors_by_subentry.setdefault(subentry_id, []).append(
             YahooFinanceSensor(

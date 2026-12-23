@@ -57,7 +57,7 @@ from .const import (
     SUBENTRY_TYPE_SYMBOL,
 )
 from .coordinator import CrumbCoordinator, YahooSymbolUpdateCoordinator
-from .dataclasses import SymbolDefinition, scan_interval_key
+from .dataclasses import SymbolDefinition, resolve_scan_interval, scan_interval_key
 from .issues import async_create_yaml_deprecated_issue, async_create_yaml_invalid_issue
 
 type YahooFinanceConfigEntry = ConfigEntry[
@@ -362,16 +362,12 @@ async def _async_setup_coordinators(
     # Group symbols by scan_interval
     symbols_by_scan_interval: dict[timedelta | str, list[str]] = {}
     for symbol in symbol_definitions:
-        # Use integration level scan_interval if none defined
-        if symbol.scan_interval is None:
-            symbol.scan_interval = global_scan_interval
-        elif isinstance(symbol.scan_interval, (int, float)):
-            symbol.scan_interval = timedelta(seconds=symbol.scan_interval)
-
-        if symbol.scan_interval in symbols_by_scan_interval:
-            symbols_by_scan_interval[symbol.scan_interval].append(symbol.symbol)
-        else:
-            symbols_by_scan_interval[symbol.scan_interval] = [symbol.symbol]
+        symbol.scan_interval = resolve_scan_interval(
+            symbol.scan_interval, global_scan_interval
+        )
+        symbols_by_scan_interval.setdefault(symbol.scan_interval, []).append(
+            symbol.symbol
+        )
 
     LOGGER.info("Total %d unique scan intervals", len(symbols_by_scan_interval))
 
@@ -403,31 +399,26 @@ async def _async_setup_coordinators(
     )
 
     coordinators: dict[int | str, YahooSymbolUpdateCoordinator] = {}
-    for key_scan_interval, symbols in symbols_by_scan_interval.items():
+    for scan_interval, symbols in symbols_by_scan_interval.items():
         LOGGER.info(
             "Creating coordinator with scan_interval %s for symbols %s",
-            key_scan_interval,
+            scan_interval,
             symbols,
-        )
-        normalized_scan_interval = (
-            timedelta(seconds=key_scan_interval)
-            if isinstance(key_scan_interval, (int, float))
-            else key_scan_interval
         )
         coordinator = YahooSymbolUpdateCoordinator(
             symbols,
             hass,
-            normalized_scan_interval,
+            scan_interval,
             crumb_coordinator,
             websession,
             include_overnight_values=include_overnight_values,
             config_entry=entry,
         )
-        coordinators[scan_interval_key(normalized_scan_interval)] = coordinator
+        coordinators[scan_interval_key(scan_interval)] = coordinator
 
         LOGGER.info(
             "Requesting initial data from coordinator with update interval of %s",
-            normalized_scan_interval,
+            scan_interval,
         )
         await coordinator.async_refresh()
 

@@ -6,7 +6,7 @@ from typing import Any
 
 from homeassistant.const import CONF_SCAN_INTERVAL
 
-from .const import CONF_NO_UNIT, CONF_TARGET_CURRENCY
+from .const import CONF_NO_UNIT, CONF_TARGET_CURRENCY, DEFAULT_SCAN_INTERVAL
 
 
 def scan_interval_key(scan_interval: str | timedelta) -> int | str:
@@ -14,6 +14,25 @@ def scan_interval_key(scan_interval: str | timedelta) -> int | str:
     if isinstance(scan_interval, str):
         return scan_interval
     return int(scan_interval.total_seconds())
+
+
+def resolve_scan_interval(
+    scan_interval: str | timedelta | float | None,
+    global_scan_interval: str | timedelta | float | None,
+) -> str | timedelta:
+    """Return the effective scan interval of a symbol.
+
+    A symbol without its own interval uses the integration-wide one. Intervals
+    stored in seconds become a timedelta; `manual` is kept as is. Both the entry
+    setup and the sensor platform use this, so a symbol always maps to the key of
+    the coordinator that was created for it.
+    """
+    interval = global_scan_interval if scan_interval is None else scan_interval
+    if interval is None:
+        interval = DEFAULT_SCAN_INTERVAL
+    if isinstance(interval, (int, float)):
+        interval = timedelta(seconds=interval)
+    return interval
 
 
 class SymbolDefinition:
