@@ -4,6 +4,7 @@ https://github.com/iprak/yahoofinance
 """
 
 from datetime import timedelta
+from typing import Any, Final
 
 import aiohttp
 import probatio
@@ -237,10 +238,44 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-def _entry_domain_config(entry: ConfigEntry) -> dict:
+_SETTING_DEFAULTS: Final[dict[str, Any]] = {
+    CONF_SCAN_INTERVAL: DEFAULT_SCAN_INTERVAL,
+    CONF_DECIMAL_PLACES: DEFAULT_CONF_DECIMAL_PLACES,
+    CONF_INCLUDE_DIVIDEND_VALUES: DEFAULT_CONF_INCLUDE_DIVIDEND_VALUES,
+    CONF_INCLUDE_FIFTY_DAY_VALUES: DEFAULT_CONF_INCLUDE_FIFTY_DAY_VALUES,
+    CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES: DEFAULT_CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES,
+    CONF_INCLUDE_OVERNIGHT_VALUES: DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES,
+    CONF_INCLUDE_POST_VALUES: DEFAULT_CONF_INCLUDE_POST_VALUES,
+    CONF_INCLUDE_PRE_VALUES: DEFAULT_CONF_INCLUDE_PRE_VALUES,
+    CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES: DEFAULT_CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
+    CONF_SHOW_TRENDING_ICON: DEFAULT_CONF_SHOW_TRENDING_ICON,
+    CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT: DEFAULT_CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT,
+    CONF_SHOW_OFF_MARKET_VALUES: DEFAULT_CONF_SHOW_OFF_MARKET_VALUES,
+}
+"""Integration-wide settings and their defaults."""
+
+
+def entry_settings(entry: ConfigEntry) -> dict[str, Any]:
+    """Return the integration-wide settings of an entry with defaults applied.
+
+    Options override data. A stored scan interval in seconds becomes a timedelta;
+    `manual` is kept as is. Symbols are not part of the settings, they come from
+    the symbol subentries.
+    """
+    settings: dict[str, Any] = {**entry.data, **entry.options}
+
+    interval = settings.get(CONF_SCAN_INTERVAL)
+    if isinstance(interval, (int, float)):
+        settings[CONF_SCAN_INTERVAL] = timedelta(seconds=interval)
+
+    for key, default in _SETTING_DEFAULTS.items():
+        settings.setdefault(key, default)
+    return settings
+
+
+def _entry_domain_config(entry: ConfigEntry) -> dict[str, Any]:
     """Create runtime configuration from a config entry."""
-    domain_config = dict(entry.data)
-    domain_config.update(entry.options)
+    domain_config = entry_settings(entry)
 
     # Symbol subentries are the only source of symbols. Any `symbols` value in
     # data/options is ignored (the import flow strips it), otherwise symbols the
@@ -250,44 +285,12 @@ def _entry_domain_config(entry: ConfigEntry) -> dict:
         for subentry in entry.subentries.values()
         if subentry.subentry_type == SUBENTRY_TYPE_SYMBOL
     ]
-
-    for key, value in ((CONF_SCAN_INTERVAL, domain_config.get(CONF_SCAN_INTERVAL)),):
-        if isinstance(value, (int, float)):
-            domain_config[key] = timedelta(seconds=value)
-
-    domain_config.setdefault(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
-    domain_config.setdefault(CONF_DECIMAL_PLACES, DEFAULT_CONF_DECIMAL_PLACES)
-    domain_config.setdefault(
-        CONF_INCLUDE_DIVIDEND_VALUES, DEFAULT_CONF_INCLUDE_DIVIDEND_VALUES
-    )
-    domain_config.setdefault(
-        CONF_INCLUDE_FIFTY_DAY_VALUES, DEFAULT_CONF_INCLUDE_FIFTY_DAY_VALUES
-    )
-    domain_config.setdefault(
-        CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES,
-        DEFAULT_CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES,
-    )
-    domain_config.setdefault(
-        CONF_INCLUDE_OVERNIGHT_VALUES, DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES
-    )
-    domain_config.setdefault(CONF_INCLUDE_POST_VALUES, DEFAULT_CONF_INCLUDE_POST_VALUES)
-    domain_config.setdefault(CONF_INCLUDE_PRE_VALUES, DEFAULT_CONF_INCLUDE_PRE_VALUES)
-    domain_config.setdefault(
-        CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
-        DEFAULT_CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
-    )
-    domain_config.setdefault(CONF_SHOW_TRENDING_ICON, DEFAULT_CONF_SHOW_TRENDING_ICON)
-    domain_config.setdefault(
-        CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT,
-        DEFAULT_CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT,
-    )
-    domain_config.setdefault(
-        CONF_SHOW_OFF_MARKET_VALUES, DEFAULT_CONF_SHOW_OFF_MARKET_VALUES
-    )
     return domain_config
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(
+    hass: HomeAssistant, entry: YahooFinanceConfigEntry
+) -> bool:
     """Set up Yahoo Finance from a config entry.
 
     Raises ConfigEntryNotReady if Yahoo cannot be reached, so that Home Assistant
