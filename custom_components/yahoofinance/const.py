@@ -217,7 +217,12 @@ DEFAULT_CURRENCY_SYMBOL: Final = "$"
 DOMAIN: Final = "yahoofinance"
 SUBENTRY_TYPE_SYMBOL: Final = "symbol"
 CONFIG_ENTRY_VERSION: Final = 1
-"""Config entry version. Version 3 keeps symbols only in symbol subentries."""
+"""Config entry version.
+
+Symbols are stored only in symbol subentries. Entries have never existed in another
+layout, so there is no migration; add `async_migrate_entry` and bump this when the
+stored data changes.
+"""
 SERVICE_REFRESH: Final = "refresh_symbols"
 YAML_IMPORT_UNIQUE_ID: Final = "legacy_yaml"
 YAML_MIGRATION_NOTIFICATION_ID: Final = f"{DOMAIN}_yaml_migration"
