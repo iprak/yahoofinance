@@ -59,6 +59,7 @@ from custom_components.yahoofinance.const import (
 from custom_components.yahoofinance.sensor import YahooFinanceSensor, async_setup_entry
 from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceEntryType
 
@@ -548,6 +549,41 @@ def test_device_info_exposes_symbol_details() -> None:
     assert info["configuration_url"] == f"{YAHOO_QUOTE_URL}{symbol}"
     assert info["manufacturer"] == "Yahoo"
     assert info["name"] == "Yahoo Finance Symbol XYZ Long"
+
+
+async def test_device_is_renamed_once_names_are_known(hass: HomeAssistant) -> None:
+    """A device registered before the first quote gets the company name later."""
+    symbol = "XYZ"
+    entry = build_entry([symbol])
+    entry.add_to_hass(hass)
+
+    device_registry = dr.async_get(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, symbol)},
+        name=f"Yahoo Finance {symbol}",
+        model=symbol,
+    )
+    device_registry.async_update_device(device.id, name_by_user="My stock")
+
+    mock_coordinator = build_mock_coordinator(hass, True, symbol, 12)
+    sensor = YahooFinanceSensor(
+        hass,
+        mock_coordinator,
+        SymbolDefinition(symbol),
+        DEFAULT_OPTIONAL_CONFIG,
+        coordinators_for(mock_coordinator),
+    )
+    sensor.hass = hass
+    sensor.device_entry = device_registry.async_get(device.id)
+
+    sensor.update_properties()
+    sensor._async_update_device()
+
+    updated = device_registry.async_get(device.id)
+    assert updated.name == "Yahoo Finance Symbol XYZ Long"
+    # The name the user chose is left alone.
+    assert updated.name_by_user == "My stock"
 
 
 @pytest.mark.parametrize(

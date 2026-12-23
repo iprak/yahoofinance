@@ -14,6 +14,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import ATTR_ATTRIBUTION, CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo, async_generate_entity_id
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -237,15 +238,41 @@ class YahooFinanceSensor(CoordinatorEntity, SensorEntity):
     @property
     def device_info(self) -> DeviceInfo:
         """Return device registry information."""
-        device_name = self._long_name or self._short_name or self._symbol
         return DeviceInfo(
             configuration_url=f"{YAHOO_QUOTE_URL}{self._symbol}",
             entry_type=DeviceEntryType.SERVICE,
             identifiers={(DOMAIN, self._symbol)},
             manufacturer="Yahoo",
-            model=self._short_name or self._symbol,
-            name=f"Yahoo Finance {device_name}",
+            model=self._device_model(),
+            name=self._device_name(),
         )
+
+    def _device_name(self) -> str:
+        """Return the device name, preferring the company name over the symbol."""
+        return f"Yahoo Finance {self._long_name or self._short_name or self._symbol}"
+
+    def _device_model(self) -> str:
+        """Return the device model."""
+        return self._short_name or self._symbol
+
+    @callback
+    def _async_update_device(self) -> None:
+        """Update the device once the names are known.
+
+        Device info is only read when the entity is added. If the first quote had
+        not arrived by then, the device was named after the symbol. A name the
+        user gave the device is kept separately (`name_by_user`) and not changed.
+        """
+        device = self.device_entry
+        if device is None:
+            return
+
+        name = self._device_name()
+        model = self._device_model()
+        if device.name != name or device.model != model:
+            dr.async_get(self.hass).async_update_device(
+                device.id, name=name, model=model
+            )
 
     @property
     def name(self) -> str:
@@ -299,6 +326,7 @@ class YahooFinanceSensor(CoordinatorEntity, SensorEntity):
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
         self.update_properties()
+        self._async_update_device()
         super()._handle_coordinator_update()
 
     def _round(self, value: float | None) -> float | int | None:
