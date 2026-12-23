@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Any
 
 from homeassistant.const import CONF_SCAN_INTERVAL
 
@@ -23,7 +24,7 @@ class SymbolDefinition:
     scan_interval: str | timedelta | None = None
     no_unit: bool = False
 
-    def __init__(self, symbol: str, **kwargs: any) -> None:
+    def __init__(self, symbol: str, **kwargs: Any) -> None:
         """Create a new symbol definition.
 
         ### Parameters
@@ -45,7 +46,7 @@ class SymbolDefinition:
             f"{self.symbol},{self.target_currency},{self.scan_interval},{self.no_unit}"
         )
 
-    def __eq__(self, other: any) -> bool:
+    def __eq__(self, other: object) -> bool:
         """Return the comparison."""
         return (
             isinstance(other, SymbolDefinition)

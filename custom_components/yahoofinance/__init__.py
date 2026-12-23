@@ -62,7 +62,6 @@ from .const import (
 )
 from .coordinator import CrumbCoordinator, YahooSymbolUpdateCoordinator
 from .dataclasses import SymbolDefinition, scan_interval_key
-from .symbols import symbol_subentries_data
 
 BASIC_SYMBOL_SCHEMA = probatio.All(cv.string, probatio.Upper)
 
