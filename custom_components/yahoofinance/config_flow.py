@@ -393,16 +393,15 @@ class YahooFinanceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if not normalized_symbols:
             return self.async_abort(reason="missing_symbols")
 
-        for index, symbol in enumerate(normalized_symbols):
-            if isinstance(symbol, dict):
-                normalized_symbols[index]["symbol"] = symbol["symbol"].upper()
-                interval = symbol.get(CONF_SCAN_INTERVAL)
-                if isinstance(interval, timedelta):
-                    normalized_symbols[index][CONF_SCAN_INTERVAL] = int(
-                        interval.total_seconds()
-                    )
-            else:
-                normalized_symbols[index] = symbol.upper()
+        # `_normalize_symbols` already upper-cased the symbols and returned copies of
+        # the per-symbol dicts, so only the intervals need converting for storage.
+        for symbol in normalized_symbols:
+            if isinstance(symbol, dict) and isinstance(
+                symbol.get(CONF_SCAN_INTERVAL), timedelta
+            ):
+                symbol[CONF_SCAN_INTERVAL] = int(
+                    symbol[CONF_SCAN_INTERVAL].total_seconds()
+                )
 
         interval = import_config.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
         if isinstance(interval, timedelta):

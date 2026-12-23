@@ -344,7 +344,7 @@ class YahooSymbolUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Yahoo finance data update coordinator."""
 
     @staticmethod
-    def parse_symbol_data(symbol_data: dict) -> dict[str, any]:
+    def parse_symbol_data(symbol_data: dict) -> dict[str, Any]:
         """Return data pieces which we care about, use 0 for missing numeric values."""
         data = {}
 
@@ -364,7 +364,7 @@ class YahooSymbolUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return data
 
     @staticmethod
-    def fix_conversion_symbol(symbol: str, symbol_data: any) -> str:
+    def fix_conversion_symbol(symbol: str, symbol_data: Any) -> str:
         """Fix the conversion symbol from data."""
 
         if symbol is None or symbol == "" or not symbol.endswith("=X"):

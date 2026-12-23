@@ -3,7 +3,9 @@
 https://github.com/iprak/yahoofinance
 """
 
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta
+from typing import Any
 
 from homeassistant.components.sensor import (
     DOMAIN as SENSOR_DOMAIN,
@@ -28,9 +30,11 @@ from .const import (
     ATTR_TRENDING,
     ATTRIBUTION,
     CONF_DECIMAL_PLACES,
+    CONF_NO_UNIT,
     CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT,
     CONF_SHOW_OFF_MARKET_VALUES,
     CONF_SHOW_TRENDING_ICON,
+    CONF_TARGET_CURRENCY,
     CURRENCY_CODES,
     DATA_CURRENCY_SYMBOL,
     DATA_FINANCIAL_CURRENCY,
@@ -42,6 +46,7 @@ from .const import (
     DATA_REGULAR_MARKET_PRICE,
     DATA_SHORT_NAME,
     DATE_DATA_KEYS,
+    DEFAULT_CONF_NO_UNIT,
     DEFAULT_CURRENCY,
     DEFAULT_NUMERIC_DATA_GROUP,
     DEFAULT_SCAN_INTERVAL,
@@ -76,7 +81,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     # device) can be linked to that subentry. Removing the subentry then removes
     # the entity and device from the registries as well.
     symbol_definitions: list[tuple[str, SymbolDefinition]] = [
-        (subentry.subentry_id, _symbol_definition(dict(subentry.data)))
+        (subentry.subentry_id, _symbol_definition(subentry.data))
         for subentry in entry.subentries.values()
         if subentry.subentry_type == SUBENTRY_TYPE_SYMBOL
     ]
@@ -113,18 +118,14 @@ async def async_setup_entry(hass, entry, async_add_entities):
     )
 
 
-def _symbol_definition(value: str | dict) -> SymbolDefinition | None:
-    """Create a symbol definition from a stored symbol configuration."""
-    if isinstance(value, str):
-        return SymbolDefinition(value)
-    if isinstance(value, dict):
-        return SymbolDefinition(
-            value["symbol"],
-            target_currency=value.get("target_currency"),
-            scan_interval=value.get(CONF_SCAN_INTERVAL),
-            no_unit=value.get("no_unit"),
-        )
-    return None
+def _symbol_definition(value: Mapping[str, Any]) -> SymbolDefinition:
+    """Create a symbol definition from the data of a symbol subentry."""
+    return SymbolDefinition(
+        value["symbol"],
+        target_currency=value.get(CONF_TARGET_CURRENCY),
+        scan_interval=value.get(CONF_SCAN_INTERVAL),
+        no_unit=value.get(CONF_NO_UNIT, DEFAULT_CONF_NO_UNIT),
+    )
 
 
 class YahooFinanceSensor(CoordinatorEntity, SensorEntity):
@@ -318,7 +319,7 @@ class YahooFinanceSensor(CoordinatorEntity, SensorEntity):
 
         return round(value, self._decimal_places)
 
-    def _find_symbol_data(self, symbol: str) -> any | None:
+    def _find_symbol_data(self, symbol: str) -> Any | None:
         """Find data for the specified symbol in all coordinators of the entry."""
         for coordinator in self._coordinators.values():
             data = coordinator.data
