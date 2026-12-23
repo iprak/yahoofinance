@@ -1,6 +1,7 @@
 """Config flow for the Yahoo Finance integration."""
 
 from datetime import timedelta
+import re
 from typing import Any
 
 import probatio
@@ -54,6 +55,28 @@ from .symbols import symbol_subentries_data
 CONF_SCAN_INTERVAL_MODE = "scan_interval_mode"
 CONF_SYMBOL_SCAN_INTERVAL_MODE = "symbol_scan_interval_mode"
 
+# Symbols are joined with "," into the request URL without any escaping, so
+# whitespace, separators and URL-reserved characters cannot be part of a symbol.
+_INVALID_SYMBOL_CHARS = re.compile(r"[\s,&?#/%+;]")
+_SYMBOL_SEPARATORS = re.compile(r"[,\s]+")
+# The currency conversion symbol is built as `<from><to>=X` from 3 letter codes.
+_CURRENCY_FORMAT = re.compile(r"[A-Z]{3}")
+
+
+class _FieldError(Exception):
+    """Invalid value for a form field."""
+
+    def __init__(self, field: str, error: str) -> None:
+        """Remember the field and the error key to show."""
+        super().__init__(error)
+        self.field = field
+        self.error = error
+
+
+def _is_valid_symbol(symbol: str) -> bool:
+    """Return True if the (already upper-cased) symbol is usable in a request."""
+    return bool(symbol) and _INVALID_SYMBOL_CHARS.search(symbol) is None
+
 
 def _format_symbols(symbols: list[Any] | tuple[Any, ...] | str) -> str:
     """Format symbols for editing in a comma-separated text field."""
@@ -77,7 +100,7 @@ def _normalize_symbols(symbols: Any) -> list[Any]:
     """
     if isinstance(symbols, str):
         parsed_symbols = [
-            symbol.strip() for symbol in symbols.split(",") if symbol.strip()
+            symbol for symbol in _SYMBOL_SEPARATORS.split(symbols.strip()) if symbol
         ]
     else:
         parsed_symbols = list(symbols)
@@ -335,6 +358,12 @@ class YahooFinanceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     data_schema=_symbols_schema(),
                     errors={CONF_SYMBOLS: "required"},
                 )
+            if not all(_is_valid_symbol(symbol) for symbol in symbols):
+                return self.async_show_form(
+                    step_id="user",
+                    data_schema=_symbols_schema(_format_symbols(symbols)),
+                    errors={CONF_SYMBOLS: "invalid_symbol"},
+                )
 
             # Subentries are created together with the entry so that the first
             # setup already sees them.
@@ -416,6 +445,8 @@ class YahooFinanceSymbolSubentryFlow(ConfigSubentryFlow):
             symbol = user_input.pop("symbol").strip().upper()
             if not symbol:
                 errors["symbol"] = "required"
+            elif not _is_valid_symbol(symbol):
+                errors["symbol"] = "invalid_symbol"
             elif any(
                 subentry.unique_id == symbol
                 for subentry in self._get_entry().subentries.values()
@@ -424,6 +455,8 @@ class YahooFinanceSymbolSubentryFlow(ConfigSubentryFlow):
             else:
                 try:
                     data = self._build_subentry_data(symbol, user_input)
+                except _FieldError as err:
+                    errors[err.field] = err.error
                 except probatio.Invalid:
                     errors["base"] = "invalid_scan_interval"
                 else:
@@ -451,6 +484,8 @@ class YahooFinanceSymbolSubentryFlow(ConfigSubentryFlow):
         if user_input is not None:
             try:
                 data = self._build_subentry_data(symbol, user_input)
+            except _FieldError as err:
+                errors[err.field] = err.error
             except probatio.Invalid:
                 errors["base"] = "invalid_scan_interval"
             else:
@@ -473,6 +508,8 @@ class YahooFinanceSymbolSubentryFlow(ConfigSubentryFlow):
         data: dict[str, Any] = {"symbol": symbol}
         currency = (user_input.get(CONF_TARGET_CURRENCY) or "").strip().upper()
         if currency:
+            if not _CURRENCY_FORMAT.fullmatch(currency):
+                raise _FieldError(CONF_TARGET_CURRENCY, "invalid_currency")
             data[CONF_TARGET_CURRENCY] = currency
         data[CONF_NO_UNIT] = user_input[CONF_NO_UNIT]
 

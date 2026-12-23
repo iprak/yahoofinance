@@ -9,7 +9,8 @@
       }
     },
     "error": {
-      "required": "Enter at least one symbol."
+      "required": "Enter at least one symbol.",
+      "invalid_symbol": "Symbols cannot contain commas, spaces or any of & ? # / % + ;"
     }
   },
   "config_subentries": {
@@ -45,7 +46,9 @@
       "error": {
         "required": "Enter a symbol.",
         "already_configured": "This symbol is already configured.",
-        "invalid_scan_interval": "Scan interval must be at least 30 seconds."
+        "invalid_scan_interval": "Scan interval must be at least 30 seconds.",
+        "invalid_symbol": "Symbols cannot contain commas, spaces or any of & ? # / % + ;",
+        "invalid_currency": "Enter a three letter currency code such as USD."
       }
     }
   },
