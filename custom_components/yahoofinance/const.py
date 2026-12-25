@@ -209,15 +209,31 @@ XHR_REQUEST_HEADERS: Final = {
 }
 """ Headers for all XHR requests. """
 
+YAHOO_QUOTE_URL: Final = "https://finance.yahoo.com/quote/"
+
 CONF_SYMBOLS: Final = "symbols"
 DEFAULT_CURRENCY: Final = "USD"
 DEFAULT_CURRENCY_SYMBOL: Final = "$"
 DOMAIN: Final = "yahoofinance"
+SUBENTRY_TYPE_SYMBOL: Final = "symbol"
+CONFIG_ENTRY_VERSION: Final = 1
+"""Config entry version. Version 3 keeps symbols only in symbol subentries."""
 SERVICE_REFRESH: Final = "refresh_symbols"
+YAML_IMPORT_UNIQUE_ID: Final = "legacy_yaml"
+YAML_MIGRATION_NOTIFICATION_ID: Final = f"{DOMAIN}_yaml_migration"
+YAML_MIGRATION_NOTIFICATION_TITLE: Final = "Yahoo Finance YAML configuration migrated"
+YAML_MIGRATION_NOTIFICATION_MESSAGE: Final = (
+    "Yahoo Finance imported your YAML configuration into a config entry. "
+    "Remove the `yahoofinance:` section from your YAML configuration to complete "
+    "the migration."
+)
 
 DEFAULT_SCAN_INTERVAL: Final = timedelta(hours=6)
 MANUAL_SCAN_INTERVAL: Final = "manual"
 MINIMUM_SCAN_INTERVAL: Final = timedelta(seconds=30)
+
+RELOAD_DEBOUNCE_DELAY: Final = 1.0
+"""Seconds to wait for further configuration changes before reloading an entry."""
 
 CRUMB_RETRY_DELAY: Final = 15
 """Default duration for crumb re-try request."""
