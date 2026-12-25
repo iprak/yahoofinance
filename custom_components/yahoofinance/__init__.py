@@ -3,19 +3,21 @@
 https://github.com/iprak/yahoofinance
 """
 
-import contextlib
 from datetime import timedelta
+import inspect
 
+import aiohttp
 import probatio
 
+from homeassistant import config_entries
+from homeassistant.components import persistent_notification
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_SCAN_INTERVAL, SERVICE_RELOAD, Platform
-from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import discovery, entity_registry as er
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.event import async_call_later
-from homeassistant.helpers.reload import async_integration_yaml_config
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -47,16 +49,20 @@ from .const import (
     DEFAULT_CONF_SHOW_TRENDING_ICON,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
-    HASS_DATA_CONFIG,
-    HASS_DATA_COORDINATORS,
     LOGGER,
     MANUAL_SCAN_INTERVAL,
     MAX_LINE_SIZE,
     MINIMUM_SCAN_INTERVAL,
+    RELOAD_DEBOUNCE_DELAY,
     SERVICE_REFRESH,
+    SUBENTRY_TYPE_SYMBOL,
+    YAML_MIGRATION_NOTIFICATION_ID,
+    YAML_MIGRATION_NOTIFICATION_MESSAGE,
+    YAML_MIGRATION_NOTIFICATION_TITLE,
 )
 from .coordinator import CrumbCoordinator, YahooSymbolUpdateCoordinator
-from .dataclasses import SymbolDefinition
+from .dataclasses import SymbolDefinition, scan_interval_key
+from .symbols import symbol_subentries_data
 
 BASIC_SYMBOL_SCHEMA = probatio.All(cv.string, probatio.Upper)
 
@@ -179,39 +185,173 @@ def normalize_input_symbols(defined_symbols: list) -> list[SymbolDefinition]:
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the component."""
 
-    await _async_process_yaml(hass, config)
-
     async def handle_refresh_symbols(_call: ServiceCall) -> None:
-        """Refresh symbol data."""
+        """Refresh symbol data for every loaded config entry."""
         LOGGER.info("Processing refresh_symbols")
 
-        # Always use latest coordinators to handle config reload
-        coordinators: dict[timedelta, YahooSymbolUpdateCoordinator] = hass.data[DOMAIN][
-            HASS_DATA_COORDINATORS
-        ]
-        if coordinators:
-            for coordinator in coordinators.values():
-                await coordinator.async_refresh()
+        # Coordinators are keyed by scan interval within an entry, so different
+        # entries can share a key. Collect them in a list rather than merging dicts.
+        coordinators: list[YahooSymbolUpdateCoordinator] = []
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            coordinators.extend(getattr(entry, "runtime_data", {}).values())
+        for coordinator in coordinators:
+            await coordinator.async_refresh()
 
-    async def _async_reload_service_handler(service: ServiceCall) -> None:
-        """Handle reload service call."""
-        reload_config = None
-        with contextlib.suppress(HomeAssistantError):
-            reload_config = await async_integration_yaml_config(hass, DOMAIN)
-        if reload_config is None:
-            return
+    async def _async_reload_service_handler(_call: ServiceCall) -> None:
+        """Reload all Yahoo Finance config entries."""
 
-        _remove_all_existing_symbols(hass)
-        await _async_process_yaml(hass, reload_config)
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            await hass.config_entries.async_reload(entry.entry_id)
 
     hass.services.async_register(DOMAIN, SERVICE_REFRESH, handle_refresh_symbols)
     hass.services.async_register(DOMAIN, SERVICE_RELOAD, _async_reload_service_handler)
+
+    if DOMAIN in config:
+        imported_entries = [
+            entry
+            for entry in hass.config_entries.async_entries(DOMAIN)
+            if entry.source == config_entries.SOURCE_IMPORT
+        ]
+        if imported_entries:
+            persistent_notification.async_create(
+                hass,
+                YAML_MIGRATION_NOTIFICATION_MESSAGE,
+                title=YAML_MIGRATION_NOTIFICATION_TITLE,
+                notification_id=YAML_MIGRATION_NOTIFICATION_ID,
+            )
+        else:
+            hass.async_create_task(
+                hass.config_entries.flow.async_init(
+                    DOMAIN,
+                    context={"source": config_entries.SOURCE_IMPORT},
+                    data=config[DOMAIN],
+                )
+            )
     return True
 
 
-async def _async_process_yaml(hass: HomeAssistant, config: ConfigType) -> None:
-    """Process YAML configuration."""
-    domain_config = config.get(DOMAIN, {})
+def _entry_domain_config(entry: ConfigEntry) -> dict:
+    """Create runtime configuration from a config entry."""
+    domain_config = dict(entry.data)
+    domain_config.update(entry.options)
+
+    # Symbol subentries are the only source of symbols. Legacy `symbols` values in
+    # data/options (removed by the version 3 migration) must never be used, or
+    # symbols the user deleted would reappear.
+    domain_config[CONF_SYMBOLS] = [
+        dict(subentry.data)
+        for subentry in entry.subentries.values()
+        if subentry.subentry_type == SUBENTRY_TYPE_SYMBOL
+    ]
+
+    for key, value in ((CONF_SCAN_INTERVAL, domain_config.get(CONF_SCAN_INTERVAL)),):
+        if isinstance(value, (int, float)):
+            domain_config[key] = timedelta(seconds=value)
+
+    domain_config.setdefault(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+    domain_config.setdefault(CONF_DECIMAL_PLACES, DEFAULT_CONF_DECIMAL_PLACES)
+    domain_config.setdefault(
+        CONF_INCLUDE_DIVIDEND_VALUES, DEFAULT_CONF_INCLUDE_DIVIDEND_VALUES
+    )
+    domain_config.setdefault(
+        CONF_INCLUDE_FIFTY_DAY_VALUES, DEFAULT_CONF_INCLUDE_FIFTY_DAY_VALUES
+    )
+    domain_config.setdefault(
+        CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES,
+        DEFAULT_CONF_INCLUDE_FIFTY_TWO_WEEK_VALUES,
+    )
+    domain_config.setdefault(
+        CONF_INCLUDE_OVERNIGHT_VALUES, DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES
+    )
+    domain_config.setdefault(CONF_INCLUDE_POST_VALUES, DEFAULT_CONF_INCLUDE_POST_VALUES)
+    domain_config.setdefault(CONF_INCLUDE_PRE_VALUES, DEFAULT_CONF_INCLUDE_PRE_VALUES)
+    domain_config.setdefault(
+        CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
+        DEFAULT_CONF_INCLUDE_TWO_HUNDRED_DAY_VALUES,
+    )
+    domain_config.setdefault(CONF_SHOW_TRENDING_ICON, DEFAULT_CONF_SHOW_TRENDING_ICON)
+    domain_config.setdefault(
+        CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT,
+        DEFAULT_CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT,
+    )
+    domain_config.setdefault(
+        CONF_SHOW_OFF_MARKET_VALUES, DEFAULT_CONF_SHOW_OFF_MARKET_VALUES
+    )
+    return domain_config
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Set up Yahoo Finance from a config entry.
+
+    Raises ConfigEntryNotReady if Yahoo cannot be reached, so that Home Assistant
+    retries the setup with its own back-off and ties the retry to the entry.
+    """
+    # Config entries own their runtime coordinators, so separate entries do not
+    # overwrite or unload each other's state.
+    entry.runtime_data = await _async_setup_coordinators(
+        hass, _entry_domain_config(entry)
+    )
+    await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
+
+    _async_register_debounced_reload(hass, entry)
+    return True
+
+
+def _async_register_debounced_reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Reload the entry once after a burst of configuration changes.
+
+    Editing options adds, updates and removes symbol subentries one by one and
+    every change notifies the update listeners. Reloading for each of them would
+    repeatedly rebuild the coordinators and refetch the crumb and quotes, so the
+    reload is postponed until no further change arrived for a moment.
+    """
+    cancel_pending: CALLBACK_TYPE | None = None
+
+    @callback
+    def _reload(_now) -> None:
+        nonlocal cancel_pending
+        cancel_pending = None
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    async def _async_changed(_hass: HomeAssistant, _entry: ConfigEntry) -> None:
+        nonlocal cancel_pending
+        if cancel_pending is not None:
+            cancel_pending()
+        cancel_pending = async_call_later(hass, RELOAD_DEBOUNCE_DELAY, _reload)
+
+    @callback
+    def _cancel() -> None:
+        nonlocal cancel_pending
+        if cancel_pending is not None:
+            cancel_pending()
+            cancel_pending = None
+
+    # A pending reload must not outlive the entry setup that scheduled it.
+    entry.async_on_unload(_cancel)
+    entry.async_on_unload(entry.add_update_listener(_async_changed))
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Unload a Yahoo Finance config entry."""
+    unload_ok = await hass.config_entries.async_unload_platforms(
+        entry, [Platform.SENSOR]
+    )
+    if unload_ok:
+        coordinators = getattr(entry, "runtime_data", {})
+        for coordinator in coordinators.values():
+            shutdown_result = coordinator.async_shutdown()
+            if inspect.isawaitable(shutdown_result):
+                await shutdown_result
+    return unload_ok
+
+
+async def _async_setup_coordinators(
+    hass: HomeAssistant, domain_config: dict
+) -> dict[int | str, YahooSymbolUpdateCoordinator]:
+    """Create and prime coordinators for the configured symbols.
+
+    Raises ConfigEntryNotReady if a crumb cannot be obtained from Yahoo.
+    """
     defined_symbols = domain_config.get(CONF_SYMBOLS, [])
 
     symbol_definitions: list[SymbolDefinition]
@@ -220,15 +360,14 @@ async def _async_process_yaml(hass: HomeAssistant, config: ConfigType) -> None:
 
     global_scan_interval = domain_config.get(CONF_SCAN_INTERVAL)
 
-    # Populate parsed value into domain_config
-    domain_config[CONF_SCAN_INTERVAL] = global_scan_interval
-
     # Group symbols by scan_interval
-    symbols_by_scan_interval: dict[timedelta, list[str]] = {}
+    symbols_by_scan_interval: dict[timedelta | str, list[str]] = {}
     for symbol in symbol_definitions:
         # Use integration level scan_interval if none defined
         if symbol.scan_interval is None:
             symbol.scan_interval = global_scan_interval
+        elif isinstance(symbol.scan_interval, (int, float)):
+            symbol.scan_interval = timedelta(seconds=symbol.scan_interval)
 
         if symbol.scan_interval in symbols_by_scan_interval:
             symbols_by_scan_interval[symbol.scan_interval].append(symbol.symbol)
@@ -237,69 +376,68 @@ async def _async_process_yaml(hass: HomeAssistant, config: ConfigType) -> None:
 
     LOGGER.info("Total %d unique scan intervals", len(symbols_by_scan_interval))
 
-    # Pass down the config to platforms.
-    hass.data[DOMAIN] = {
-        HASS_DATA_CONFIG: domain_config,
-    }
-
-    async def _setup_coordinators(now=None) -> None:
-        # Testing showed that the response header for initial request can up to 40KB
+    # Testing showed that the response header for initial request can up to 40KB
+    # Reuse the session of the static crumb coordinator so that reloads and retries
+    # do not leave a new unclosed session behind each time.
+    websession = CrumbCoordinator.get_static_websession(hass)
+    if websession is None:
         websession = async_create_clientsession(
             hass, max_field_size=MAX_LINE_SIZE, max_line_size=MAX_LINE_SIZE
         )
 
-        # Using a static instance to keep the last successful cookies.
-        crumb_coordinator = CrumbCoordinator.get_static_instance(hass, websession)
+    # Using a static instance to keep the last successful cookies.
+    crumb_coordinator = CrumbCoordinator.get_static_instance(hass, websession)
 
+    try:
         crumb = await crumb_coordinator.try_get_crumb_cookies()  # Get crumb first
-        if crumb is None:
-            delay = crumb_coordinator.retry_duration
-            LOGGER.warning("Unable to get crumb, re-trying in %d seconds", delay)
-            async_call_later(hass, delay, _setup_coordinators)
-            return
+    except (TimeoutError, aiohttp.ClientError) as ex:
+        raise ConfigEntryNotReady(f"Unable to get crumb: {ex}") from ex
 
-        include_overnight_values = domain_config.get(
-            CONF_INCLUDE_OVERNIGHT_VALUES, DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES
+    if crumb is None:
+        delay = crumb_coordinator.retry_duration
+        LOGGER.warning("Unable to get crumb, re-trying in %d seconds", delay)
+        raise ConfigEntryNotReady("Unable to get crumb", retry_after=delay)
+
+    include_overnight_values = domain_config.get(
+        CONF_INCLUDE_OVERNIGHT_VALUES, DEFAULT_CONF_INCLUDE_OVERNIGHT_VALUES
+    )
+
+    coordinators: dict[int | str, YahooSymbolUpdateCoordinator] = {}
+    for key_scan_interval, symbols in symbols_by_scan_interval.items():
+        LOGGER.info(
+            "Creating coordinator with scan_interval %s for symbols %s",
+            key_scan_interval,
+            symbols,
         )
-
-        coordinators: dict[timedelta, YahooSymbolUpdateCoordinator] = {}
-        for key_scan_interval, symbols in symbols_by_scan_interval.items():
-            LOGGER.info(
-                "Creating coordinator with scan_interval %s for symbols %s",
-                key_scan_interval,
-                symbols,
-            )
-            coordinator = YahooSymbolUpdateCoordinator(
-                symbols,
-                hass,
-                key_scan_interval,
-                crumb_coordinator,
-                websession,
-                include_overnight_values=include_overnight_values,
-            )
-            coordinators[key_scan_interval] = coordinator
-
-            LOGGER.info(
-                "Requesting initial data from coordinator with update interval of %s",
-                key_scan_interval,
-            )
-            await coordinator.async_refresh()
-
-        # Pass down the coordinator to platforms.
-        hass.data[DOMAIN][HASS_DATA_COORDINATORS] = coordinators
-
-        for coordinator in coordinators.values():
-            if not coordinator.last_update_success:
-                LOGGER.debug(
-                    "Coordinator did not report any data, requesting async_refresh"
-                )
-                hass.async_create_task(coordinator.async_request_refresh())
-
-        hass.async_create_task(
-            discovery.async_load_platform(hass, Platform.SENSOR, DOMAIN, {}, config)
+        normalized_scan_interval = (
+            timedelta(seconds=key_scan_interval)
+            if isinstance(key_scan_interval, (int, float))
+            else key_scan_interval
         )
+        coordinator = YahooSymbolUpdateCoordinator(
+            symbols,
+            hass,
+            normalized_scan_interval,
+            crumb_coordinator,
+            websession,
+            include_overnight_values=include_overnight_values,
+        )
+        coordinators[scan_interval_key(normalized_scan_interval)] = coordinator
 
-    await _setup_coordinators()
+        LOGGER.info(
+            "Requesting initial data from coordinator with update interval of %s",
+            normalized_scan_interval,
+        )
+        await coordinator.async_refresh()
+
+    for coordinator in coordinators.values():
+        if not coordinator.last_update_success:
+            LOGGER.debug(
+                "Coordinator did not report any data, requesting async_refresh"
+            )
+            hass.async_create_task(coordinator.async_request_refresh())
+
+    return coordinators
 
 
 def convert_to_float(value) -> float | None:
@@ -308,30 +446,3 @@ def convert_to_float(value) -> float | None:
         return float(value)
     except:  # noqa: E722 pylint: disable=bare-except
         return None
-
-
-def _remove_all_existing_symbols(hass: HomeAssistant) -> None:
-    """Remove all exisiting symbols."""
-    coordinators: dict[timedelta, YahooSymbolUpdateCoordinator] = hass.data[DOMAIN][
-        HASS_DATA_COORDINATORS
-    ]
-
-    if not coordinators:
-        return
-
-    all_existing_symbols = []
-    for coordinator in coordinators.values():
-        all_existing_symbols.extend(coordinator.get_symbols())
-
-    if not all_existing_symbols:
-        return
-
-    entity_registry = er.async_get(hass)
-
-    for symbol in all_existing_symbols:
-        existing_sensor_id = entity_registry.async_get_entity_id(
-            "sensor", DOMAIN, symbol
-        )
-        if existing_sensor_id:
-            LOGGER.debug("Removing entity %s", existing_sensor_id)
-            entity_registry.async_remove(existing_sensor_id)

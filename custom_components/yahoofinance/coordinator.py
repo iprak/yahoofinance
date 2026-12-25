@@ -72,9 +72,26 @@ class CrumbCoordinator:
         hass: HomeAssistant, websession: aiohttp.ClientSession
     ) -> CrumbCoordinator:
         """Get the singleton static CrumbCoordinator instance."""
-        if CrumbCoordinator._instance is None:
+        if (
+            CrumbCoordinator._instance is None
+            or CrumbCoordinator._instance._hass is not hass
+        ):
             CrumbCoordinator._instance = CrumbCoordinator(hass, websession)
+        else:
+            CrumbCoordinator._instance._websession = websession
         return CrumbCoordinator._instance
+
+    @staticmethod
+    def get_static_websession(hass: HomeAssistant) -> aiohttp.ClientSession | None:
+        """Get the open web session of the static instance for this hass, if any."""
+        instance = CrumbCoordinator._instance
+        if (
+            instance is not None
+            and instance._hass is hass
+            and not instance._websession.closed
+        ):
+            return instance._websession
+        return None
 
     def reset(self) -> None:
         """Reset crumb and cookies."""
