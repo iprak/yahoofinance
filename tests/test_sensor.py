@@ -1,14 +1,16 @@
 """Tests for Yahoo Finance component."""
 
 import copy
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, PropertyMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.yahoofinance import (
     DEFAULT_SCAN_INTERVAL,
     SymbolDefinition,
     YahooSymbolUpdateCoordinator,
+    sensor as sensor_module,
 )
 from custom_components.yahoofinance.const import (
     ATTR_CURRENCY_SYMBOL,
@@ -24,7 +26,6 @@ from custom_components.yahoofinance.const import (
     CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT,
     CONF_SHOW_OFF_MARKET_VALUES,
     CONF_SHOW_TRENDING_ICON,
-    CONF_SYMBOLS,
     DATA_CURRENCY_SYMBOL,
     DATA_DIVIDEND_DATE,
     DATA_LONG_NAME,
@@ -50,17 +51,16 @@ from custom_components.yahoofinance.const import (
     DEFAULT_CURRENCY_SYMBOL,
     DEFAULT_NUMERIC_DATA_GROUP,
     DOMAIN,
-    HASS_DATA_CONFIG,
-    HASS_DATA_COORDINATORS,
+    MANUAL_SCAN_INTERVAL,
     NUMERIC_DATA_GROUPS,
+    SUBENTRY_TYPE_SYMBOL,
+    YAHOO_QUOTE_URL,
 )
-from custom_components.yahoofinance.sensor import (
-    YahooFinanceSensor,
-    async_setup_platform,
-)
+from custom_components.yahoofinance.sensor import YahooFinanceSensor, async_setup_entry
 from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.device_registry import DeviceEntryType
 
 from . import TEST_SYMBOL
 
@@ -133,32 +133,192 @@ def build_mock_coordinator_for_conversion(
     )
 
 
-def install_coordinator(hass: HomeAssistant, coordinator) -> None:
-    """Install the coordinator into HASS_DATA_COORDINATORS store."""
-    hass.data[DOMAIN] = {HASS_DATA_COORDINATORS: {DEFAULT_SCAN_INTERVAL: coordinator}}
+DEFAULT_KEY = int(DEFAULT_SCAN_INTERVAL.total_seconds())
 
 
-async def test_setup_platform(hass: HomeAssistant) -> None:
-    """Test platform setup."""
+def coordinators_for(coordinator, key=DEFAULT_KEY) -> dict:
+    """Return the per-entry coordinator mapping expected by the sensor."""
+    return {key: coordinator}
+
+
+def build_entry(symbols: list[dict | str], data: dict | None = None) -> MockConfigEntry:
+    """Build a config entry with one symbol subentry for each symbol."""
+    subentries = []
+    for item in symbols:
+        symbol_data = {"symbol": item} if isinstance(item, str) else dict(item)
+        subentries.append(
+            {
+                "data": symbol_data,
+                "subentry_type": SUBENTRY_TYPE_SYMBOL,
+                "title": symbol_data["symbol"],
+                "unique_id": symbol_data["symbol"],
+                "subentry_id": f"sub_{symbol_data['symbol']}",
+            }
+        )
+    return MockConfigEntry(
+        domain=DOMAIN, data=data or {}, subentries_data=subentries
+    )
+
+
+def added_sensors(async_add_entities: MagicMock) -> dict[str | None, list]:
+    """Return the sensors passed to async_add_entities, by config_subentry_id."""
+    added: dict[str | None, list] = {}
+    for call in async_add_entities.call_args_list:
+        added.setdefault(call.kwargs.get("config_subentry_id"), []).extend(
+            call.args[0]
+        )
+    return added
+
+
+async def test_setup_entry(hass: HomeAssistant) -> None:
+    """Test sensor platform setup from a config entry."""
 
     async_add_entities = MagicMock()
     mock_coordinator = build_mock_coordinator(hass, True, TEST_SYMBOL, 12)
-    mock_coordinators = {DEFAULT_SCAN_INTERVAL: mock_coordinator}
 
-    config = copy.deepcopy(DEFAULT_OPTIONAL_CONFIG)
-    config[CONF_SYMBOLS] = [
-        SymbolDefinition(TEST_SYMBOL, scan_interval=DEFAULT_SCAN_INTERVAL)
-    ]
+    entry = build_entry([TEST_SYMBOL])
+    entry.add_to_hass(hass)
+    entry.runtime_data = coordinators_for(mock_coordinator)
 
-    hass.data = {
-        DOMAIN: {
-            HASS_DATA_COORDINATORS: mock_coordinators,
-            HASS_DATA_CONFIG: config,
-        }
+    await async_setup_entry(hass, entry, async_add_entities)
+
+    assert async_add_entities.called
+    added = added_sensors(async_add_entities)
+    assert list(added) == [f"sub_{TEST_SYMBOL}"]
+    sensors = added[f"sub_{TEST_SYMBOL}"]
+    assert [sensor.unique_id for sensor in sensors] == [TEST_SYMBOL]
+    assert sensors[0].coordinator is mock_coordinator
+    # Sensor setup relies solely on the config entry, not on shared domain data.
+    assert DOMAIN not in hass.data
+
+
+async def test_setup_entry_links_each_sensor_to_its_subentry(
+    hass: HomeAssistant,
+) -> None:
+    """Each symbol's sensor is added for the subentry that defines it."""
+
+    async_add_entities = MagicMock()
+    mock_coordinator = build_mock_coordinator(hass, True, "AAA", 1)
+
+    entry = build_entry(["AAA", "BBB"])
+    entry.add_to_hass(hass)
+    entry.runtime_data = coordinators_for(mock_coordinator)
+
+    await async_setup_entry(hass, entry, async_add_entities)
+
+    added = added_sensors(async_add_entities)
+    assert {
+        subentry_id: [sensor.unique_id for sensor in sensors]
+        for subentry_id, sensors in added.items()
+    } == {"sub_AAA": ["AAA"], "sub_BBB": ["BBB"]}
+
+
+async def test_setup_entry_ignores_symbols_in_entry_data(
+    hass: HomeAssistant,
+) -> None:
+    """Symbols come only from subentries; a `symbols` list in entry data is ignored."""
+
+    async_add_entities = MagicMock()
+    mock_coordinator = build_mock_coordinator(hass, True, TEST_SYMBOL, 12)
+
+    entry = MockConfigEntry(domain=DOMAIN, data={"symbols": [TEST_SYMBOL]})
+    entry.add_to_hass(hass)
+    entry.runtime_data = coordinators_for(mock_coordinator)
+
+    await async_setup_entry(hass, entry, async_add_entities)
+
+    async_add_entities.assert_not_called()
+
+
+async def test_setup_entry_uses_coordinator_matching_symbol_interval(
+    hass: HomeAssistant,
+) -> None:
+    """Each sensor is bound to the coordinator for its own scan interval."""
+
+    async_add_entities = MagicMock()
+    default_coordinator = build_mock_coordinator(hass, True, "AAA", 1)
+    custom_coordinator = build_mock_coordinator(hass, True, "BBB", 2)
+    manual_coordinator = build_mock_coordinator(hass, True, "CCC", 3)
+
+    entry = build_entry(
+        [
+            "AAA",
+            {"symbol": "BBB", CONF_SCAN_INTERVAL: 300},
+            {"symbol": "CCC", CONF_SCAN_INTERVAL: MANUAL_SCAN_INTERVAL},
+        ]
+    )
+    entry.add_to_hass(hass)
+    entry.runtime_data = {
+        DEFAULT_KEY: default_coordinator,
+        300: custom_coordinator,
+        MANUAL_SCAN_INTERVAL: manual_coordinator,
     }
 
-    await async_setup_platform(hass, None, async_add_entities, None)
-    assert async_add_entities.called
+    await async_setup_entry(hass, entry, async_add_entities)
+
+    sensors = {
+        sensor.unique_id: sensor
+        for group in added_sensors(async_add_entities).values()
+        for sensor in group
+    }
+    assert sensors["AAA"].coordinator is default_coordinator
+    assert sensors["BBB"].coordinator is custom_coordinator
+    assert sensors["CCC"].coordinator is manual_coordinator
+
+
+def test_legacy_yaml_platform_setup_is_gone() -> None:
+    """The sensor platform is only set up from config entries."""
+    assert not hasattr(sensor_module, "async_setup_platform")
+
+
+def test_sensor_requires_coordinators(hass: HomeAssistant) -> None:
+    """Coordinators must be provided, there is no hass.data fallback."""
+    mock_coordinator = build_mock_coordinator(hass, True, "XYZ", 12)
+
+    with pytest.raises(TypeError):
+        YahooFinanceSensor(  # pylint: disable=no-value-for-parameter
+            hass, mock_coordinator, SymbolDefinition("XYZ"), DEFAULT_OPTIONAL_CONFIG
+        )
+
+
+def test_find_symbol_data_searches_all_entry_coordinators(
+    hass: HomeAssistant,
+) -> None:
+    """Conversion data is located in any coordinator owned by the entry."""
+    own = build_mock_coordinator(hass, True, "XYZ", 12)
+    other = build_mock_coordinator(hass, True, "EURUSD=X", 1.1)
+    empty = Mock(data=None, hass=hass, last_update_success=True)
+
+    sensor = YahooFinanceSensor(
+        hass,
+        own,
+        SymbolDefinition("XYZ"),
+        DEFAULT_OPTIONAL_CONFIG,
+        {DEFAULT_KEY: own, 300: other, MANUAL_SCAN_INTERVAL: empty},
+    )
+
+    assert sensor._find_symbol_data("EURUSD=X") is other.data["EURUSD=X"]  # noqa: SLF001
+    assert sensor._find_symbol_data("MISSING=X") is None  # noqa: SLF001
+
+
+def test_find_symbol_data_does_not_use_hass_data() -> None:
+    """Lookups are scoped to the entry's coordinators, never hass.data."""
+    mock_hass = MagicMock()
+    mock_hass.states.async_available.return_value = True
+    own = build_mock_coordinator(mock_hass, True, "XYZ", 12)
+
+    sensor = YahooFinanceSensor(
+        mock_hass,
+        own,
+        SymbolDefinition("XYZ"),
+        DEFAULT_OPTIONAL_CONFIG,
+        coordinators_for(own),
+    )
+    type(mock_hass).data = PropertyMock(
+        side_effect=AssertionError("hass.data must not be accessed")
+    )
+
+    assert sensor._find_symbol_data("EURUSD=X") is None  # noqa: SLF001
 
 
 @pytest.mark.parametrize(
@@ -179,7 +339,11 @@ def test_sensor_creation(
     )
 
     sensor = YahooFinanceSensor(
-        hass, mock_coordinator, SymbolDefinition(symbol), DEFAULT_OPTIONAL_CONFIG
+        hass,
+        mock_coordinator,
+        SymbolDefinition(symbol),
+        DEFAULT_OPTIONAL_CONFIG,
+        coordinators_for(mock_coordinator),
     )
 
     # Force sensor update from coordinator
@@ -235,7 +399,11 @@ def test_sensor_decimal_placs(
     config[CONF_DECIMAL_PLACES] = decimal_places
 
     sensor = YahooFinanceSensor(
-        hass, mock_coordinator, SymbolDefinition(symbol), config
+        hass,
+        mock_coordinator,
+        SymbolDefinition(symbol),
+        config,
+        coordinators_for(mock_coordinator),
     )
 
     sensor.update_properties()
@@ -265,6 +433,7 @@ def test_sensor_data_when_coordinator_is_missing_symbol_data(
         mock_coordinator,
         SymbolDefinition(symbol_to_test),
         DEFAULT_OPTIONAL_CONFIG,
+        coordinators_for(mock_coordinator),
     )
 
     sensor.update_properties()
@@ -287,7 +456,11 @@ def test_sensor_data_when_coordinator_returns_none(hass: HomeAssistant) -> None:
     )
 
     sensor = YahooFinanceSensor(
-        hass, mock_coordinator, SymbolDefinition(symbol), DEFAULT_OPTIONAL_CONFIG
+        hass,
+        mock_coordinator,
+        SymbolDefinition(symbol),
+        DEFAULT_OPTIONAL_CONFIG,
+        coordinators_for(mock_coordinator),
     )
 
     sensor.update_properties()
@@ -320,7 +493,11 @@ def test_sensor_name_when_short_name_is_symbol(hass: HomeAssistant) -> None:
     )
 
     sensor = YahooFinanceSensor(
-        hass, mock_coordinator, SymbolDefinition(symbol), DEFAULT_OPTIONAL_CONFIG
+        hass,
+        mock_coordinator,
+        SymbolDefinition(symbol),
+        DEFAULT_OPTIONAL_CONFIG,
+        coordinators_for(mock_coordinator),
     )
 
     sensor.update_properties()
@@ -336,11 +513,41 @@ async def test_sensor_update_calls_coordinator(hass: HomeAssistant) -> None:
     mock_coordinator = build_mock_coordinator(hass, True, symbol, None)
     mock_coordinator.async_request_refresh = AsyncMock(return_value=None)
     sensor = YahooFinanceSensor(
-        hass, mock_coordinator, SymbolDefinition(symbol), DEFAULT_OPTIONAL_CONFIG
+        hass,
+        mock_coordinator,
+        SymbolDefinition(symbol),
+        DEFAULT_OPTIONAL_CONFIG,
+        coordinators_for(mock_coordinator),
     )
 
     await sensor.async_update()
     assert mock_coordinator.async_request_refresh.call_count == 1
+
+
+def test_device_info_exposes_symbol_details() -> None:
+    """Ensure each entity registers a per-symbol device."""
+
+    mock_hass = MagicMock()
+    mock_hass.states.async_available.return_value = True
+
+    symbol = "XYZ"
+    mock_coordinator = build_mock_coordinator(mock_hass, True, symbol, 12)
+    sensor = YahooFinanceSensor(
+        mock_hass,
+        mock_coordinator,
+        SymbolDefinition(symbol),
+        DEFAULT_OPTIONAL_CONFIG,
+        coordinators_for(mock_coordinator),
+    )
+
+    sensor.update_properties()
+    info = sensor.device_info
+
+    assert info["entry_type"] is DeviceEntryType.SERVICE
+    assert info["identifiers"] == {(DOMAIN, symbol)}
+    assert info["configuration_url"] == f"{YAHOO_QUOTE_URL}{symbol}"
+    assert info["manufacturer"] == "Yahoo"
+    assert info["name"] == "Yahoo Finance Symbol XYZ Long"
 
 
 @pytest.mark.parametrize(
@@ -367,7 +574,11 @@ def test_sensor_trend(
     config[CONF_SHOW_TRENDING_ICON] = show_trending
 
     sensor = YahooFinanceSensor(
-        hass, mock_coordinator, SymbolDefinition(symbol), config
+        hass,
+        mock_coordinator,
+        SymbolDefinition(symbol),
+        config,
+        coordinators_for(mock_coordinator),
     )
 
     sensor.update_properties()
@@ -400,7 +611,11 @@ def test_sensor_trending_state_is_not_populate_if_previous_closing_missing(
     config[CONF_SHOW_TRENDING_ICON] = True
 
     sensor = YahooFinanceSensor(
-        hass, mock_coordinator, SymbolDefinition(symbol), config
+        hass,
+        mock_coordinator,
+        SymbolDefinition(symbol),
+        config,
+        coordinators_for(mock_coordinator),
     )
 
     sensor.update_properties()
@@ -433,7 +648,11 @@ async def test_data_from_json(
     sensors = []
     for symbol in symbols:
         sensor = YahooFinanceSensor(
-            hass, coordinator, SymbolDefinition(symbol), DEFAULT_OPTIONAL_CONFIG
+            hass,
+            coordinator,
+            SymbolDefinition(symbol),
+            DEFAULT_OPTIONAL_CONFIG,
+            coordinators_for(coordinator),
         )
         sensors.append(sensor)
 
@@ -493,7 +712,13 @@ async def test_optional_data_from_json(
 
     sensors = []
     for symbol in symbols:
-        sensor = YahooFinanceSensor(hass, coordinator, SymbolDefinition(symbol), config)
+        sensor = YahooFinanceSensor(
+            hass,
+            coordinator,
+            SymbolDefinition(symbol),
+            config,
+            coordinators_for(coordinator),
+        )
         sensors.append(sensor)
 
     for sensor in sensors:
@@ -511,9 +736,9 @@ async def test_optional_data_from_json(
 @pytest.mark.parametrize(
     ("symbol", "expected_market_price"),
     [
-        ('ADYEN', 1396.4),
-        ('Alibaba Group Holding Limited', 121.17),
-        ('Apple Inc.', 231.18),
+        ("ADYEN", 1396.4),
+        ("Alibaba Group Holding Limited", 121.17),
+        ("Apple Inc.", 231.18),
     ],
 )
 async def test_show_off_market(
@@ -539,13 +764,19 @@ async def test_show_off_market(
 
     sensors = []
     for s in symbols:
-        sensor = YahooFinanceSensor(hass, coordinator, SymbolDefinition(s), config)
+        sensor = YahooFinanceSensor(
+            hass,
+            coordinator,
+            SymbolDefinition(s),
+            config,
+            coordinators_for(coordinator),
+        )
         sensors.append(sensor)
 
     for sensor in sensors:
         sensor.update_properties()
         if symbol in sensor.name:
-          assert sensor.state == expected_market_price
+            assert sensor.state == expected_market_price
 
 
 @pytest.mark.parametrize(
@@ -589,7 +820,11 @@ def test_show_off_market_overnight(
     config[CONF_SHOW_OFF_MARKET_VALUES] = show_off_market
 
     sensor = YahooFinanceSensor(
-        hass, mock_coordinator, SymbolDefinition(symbol), config
+        hass,
+        mock_coordinator,
+        SymbolDefinition(symbol),
+        config,
+        coordinators_for(mock_coordinator),
     )
     sensor.update_properties()
 
@@ -620,13 +855,13 @@ def test_conversion(hass: HomeAssistant) -> None:
 
     # Force update _previous_close to None
     mock_coordinator.data[symbol][DATA_REGULAR_MARKET_PREVIOUS_CLOSE] = None
-    install_coordinator(hass, mock_coordinator)
 
     sensor = YahooFinanceSensor(
         hass,
         mock_coordinator,
         SymbolDefinition(symbol, target_currency="CHF"),
         DEFAULT_OPTIONAL_CONFIG,
+        coordinators_for(mock_coordinator),
     )
 
     sensor.update_properties()
@@ -645,13 +880,13 @@ def test_conversion_GBp(hass: HomeAssistant) -> None:
 
     # Force update _previous_close to None
     mock_coordinator.data[symbol][DATA_REGULAR_MARKET_PREVIOUS_CLOSE] = None
-    install_coordinator(hass, mock_coordinator)
 
     sensor = YahooFinanceSensor(
         hass,
         mock_coordinator,
         SymbolDefinition(symbol, target_currency="CHF"),
         DEFAULT_OPTIONAL_CONFIG,
+        coordinators_for(mock_coordinator),
     )
 
     sensor.update_properties()
@@ -670,13 +905,13 @@ def test_conversion_requests_additional_data_from_coordinator(
 
     # Force update _previous_close to None
     mock_coordinator.data[symbol][DATA_REGULAR_MARKET_PREVIOUS_CLOSE] = None
-    install_coordinator(hass, mock_coordinator)
 
     sensor = YahooFinanceSensor(
         hass,
         mock_coordinator,
         SymbolDefinition(symbol, target_currency="EUR"),
         DEFAULT_OPTIONAL_CONFIG,
+        coordinators_for(mock_coordinator),
     )
 
     with patch.object(mock_coordinator, "add_symbol") as mock_add_symbol:
@@ -702,6 +937,7 @@ def test_conversion_not_attempted_if_target_currency_same(hass: HomeAssistant) -
         mock_coordinator,
         SymbolDefinition(symbol, target_currency="USD"),
         DEFAULT_OPTIONAL_CONFIG,
+        coordinators_for(mock_coordinator),
     )
 
     with patch.object(mock_coordinator, "add_symbol") as mock_add_symbol:

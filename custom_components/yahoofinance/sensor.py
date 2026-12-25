@@ -10,11 +10,11 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.const import ATTR_ATTRIBUTION
+from homeassistant.const import ATTR_ATTRIBUTION, CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.entity import async_generate_entity_id
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType, StateType
+from homeassistant.helpers.device_registry import DeviceEntryType
+from homeassistant.helpers.entity import DeviceInfo, async_generate_entity_id
+from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
@@ -31,7 +31,6 @@ from .const import (
     CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT,
     CONF_SHOW_OFF_MARKET_VALUES,
     CONF_SHOW_TRENDING_ICON,
-    CONF_SYMBOLS,
     CURRENCY_CODES,
     DATA_CURRENCY_SYMBOL,
     DATA_FINANCIAL_CURRENCY,
@@ -45,46 +44,87 @@ from .const import (
     DATE_DATA_KEYS,
     DEFAULT_CURRENCY,
     DEFAULT_NUMERIC_DATA_GROUP,
+    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
-    HASS_DATA_CONFIG,
-    HASS_DATA_COORDINATORS,
     LOGGER,
     NUMERIC_DATA_GROUPS,
     PERCENTAGE_DATA_KEYS_NEEDING_MULTIPLICATION,
+    SUBENTRY_TYPE_SYMBOL,
     TIME_PRICE_DATA_DICT,
+    YAHOO_QUOTE_URL,
 )
 from .coordinator import YahooSymbolUpdateCoordinator
-from .dataclasses import SymbolDefinition
+from .dataclasses import SymbolDefinition, scan_interval_key
 
 ENTITY_ID_FORMAT = SENSOR_DOMAIN + "." + DOMAIN + "_{}"
 
 
-async def async_setup_platform(
-    hass: HomeAssistant,
-    config: ConfigType,
-    async_add_entities: AddEntitiesCallback,
-    discovery_info: DiscoveryInfoType | None = None,
-):
-    """Set up the Yahoo Finance sensor platform."""
+async def async_setup_entry(hass, entry, async_add_entities):
+    """Set up Yahoo Finance sensors from a config entry."""
+    # Config-entry setup stores coordinators on the entry to isolate it from other
+    # entries and from legacy YAML platform state.
+    coordinators: dict[int | str, YahooSymbolUpdateCoordinator] = entry.runtime_data
 
-    coordinators: dict[timedelta, YahooSymbolUpdateCoordinator] = hass.data[DOMAIN][
-        HASS_DATA_COORDINATORS
+    domain_config = dict(entry.data)
+    domain_config.update(entry.options)
+    domain_config.setdefault(CONF_DECIMAL_PLACES, 2)
+    domain_config.setdefault(CONF_SHOW_TRENDING_ICON, False)
+    domain_config.setdefault(CONF_SHOW_CURRENCY_SYMBOL_AS_UNIT, False)
+    domain_config.setdefault(CONF_SHOW_OFF_MARKET_VALUES, False)
+
+    # Pair each symbol with the subentry that owns it so that its entity (and
+    # device) can be linked to that subentry. Removing the subentry then removes
+    # the entity and device from the registries as well.
+    symbol_definitions: list[tuple[str, SymbolDefinition]] = [
+        (subentry.subentry_id, _symbol_definition(dict(subentry.data)))
+        for subentry in entry.subentries.values()
+        if subentry.subentry_type == SUBENTRY_TYPE_SYMBOL
     ]
-    domain_config = hass.data[DOMAIN][HASS_DATA_CONFIG]
-    symbol_definitions: list[SymbolDefinition] = domain_config[CONF_SYMBOLS]
 
-    # We don't know the currency of a symbol so can't added conversion symbols upfront
+    sensors_by_subentry: dict[str, list[YahooFinanceSensor]] = {}
+    for subentry_id, symbol in symbol_definitions:
+        interval = symbol.scan_interval
+        if symbol.scan_interval is None:
+            interval = domain_config.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        if isinstance(interval, (int, float)):
+            interval = timedelta(seconds=interval)
+        if interval is None:
+            interval = DEFAULT_SCAN_INTERVAL
+        symbol.scan_interval = interval
 
-    sensors = [
-        YahooFinanceSensor(
-            hass, coordinators[symbol.scan_interval], symbol, domain_config
+        sensors_by_subentry.setdefault(subentry_id, []).append(
+            YahooFinanceSensor(
+                hass,
+                coordinators[scan_interval_key(symbol.scan_interval)],
+                symbol,
+                domain_config,
+                coordinators,
+            )
         )
-        for symbol in symbol_definitions
-    ]
 
-    # We have already invoked async_refresh on coordinator, so don't update_before_add
-    async_add_entities(sensors, update_before_add=False)
-    LOGGER.info("Entities added for %s", [item.symbol for item in symbol_definitions])
+    for subentry_id, sensors in sensors_by_subentry.items():
+        async_add_entities(
+            sensors, update_before_add=False, config_subentry_id=subentry_id
+        )
+
+    LOGGER.info(
+        "Entities added from config entry: %s",
+        [symbol.symbol for _, symbol in symbol_definitions],
+    )
+
+
+def _symbol_definition(value: str | dict) -> SymbolDefinition | None:
+    """Create a symbol definition from a stored symbol configuration."""
+    if isinstance(value, str):
+        return SymbolDefinition(value)
+    if isinstance(value, dict):
+        return SymbolDefinition(
+            value["symbol"],
+            target_currency=value.get("target_currency"),
+            scan_interval=value.get(CONF_SCAN_INTERVAL),
+            no_unit=value.get("no_unit"),
+        )
+    return None
 
 
 class YahooFinanceSensor(CoordinatorEntity, SensorEntity):
@@ -111,12 +151,14 @@ class YahooFinanceSensor(CoordinatorEntity, SensorEntity):
         coordinator: YahooSymbolUpdateCoordinator,
         symbol_definition: SymbolDefinition,
         domain_config: dict,
+        coordinators: dict[int | str, YahooSymbolUpdateCoordinator],
     ) -> None:
         """Initialize the YahooFinance entity."""
         super().__init__(coordinator)
 
         # Entity.hass is only populated after async_add_entities, use local reference to hass
         self._hass = hass
+        self._coordinators = coordinators
 
         symbol = symbol_definition.symbol
         self._symbol = symbol
@@ -198,6 +240,19 @@ class YahooFinanceSensor(CoordinatorEntity, SensorEntity):
         return self._unique_id
 
     @property
+    def device_info(self) -> DeviceInfo:
+        """Return device registry information."""
+        device_name = self._long_name or self._short_name or self._symbol
+        return DeviceInfo(
+            configuration_url=f"{YAHOO_QUOTE_URL}{self._symbol}",
+            entry_type=DeviceEntryType.SERVICE,
+            identifiers={(DOMAIN, self._symbol)},
+            manufacturer="Yahoo",
+            model=self._short_name or self._symbol,
+            name=f"Yahoo Finance {device_name}",
+        )
+
+    @property
     def name(self) -> str:
         """Return the name of the sensor."""
         if self._short_name is not None:
@@ -264,18 +319,13 @@ class YahooFinanceSensor(CoordinatorEntity, SensorEntity):
         return round(value, self._decimal_places)
 
     def _find_symbol_data(self, symbol: str) -> any | None:
-        """Find data for the specified symbol in all coordinators."""
-        coordinators: dict[timedelta, YahooSymbolUpdateCoordinator] = self._hass.data[
-            DOMAIN
-        ][HASS_DATA_COORDINATORS]
-
-        if coordinators:
-            for coordinator in coordinators.values():
-                data = coordinator.data
-                if data is not None:
-                    symbol_data = data.get(symbol)
-                    if symbol_data is not None:
-                        return symbol_data
+        """Find data for the specified symbol in all coordinators of the entry."""
+        for coordinator in self._coordinators.values():
+            data = coordinator.data
+            if data is not None:
+                symbol_data = data.get(symbol)
+                if symbol_data is not None:
+                    return symbol_data
 
         return None
 
