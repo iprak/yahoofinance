@@ -11,7 +11,6 @@ from custom_components.yahoofinance.config_flow import (
     _duration_selector_value,
     _format_symbols,
     _global_options_schema,
-    _is_valid_symbol,
     _normalize_symbols,
     _scan_interval_seconds,
     _symbol_subentry_schema,
@@ -29,6 +28,7 @@ from custom_components.yahoofinance.const import (
     YAML_DEPRECATED_ISSUE_ID,
     YAML_IMPORT_UNIQUE_ID,
 )
+from custom_components.yahoofinance.symbols import is_valid_symbol
 from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -528,7 +528,7 @@ async def test_options_flow_rejects_interval_below_minimum(
 )
 def test_is_valid_symbol(symbol: str, valid: bool) -> None:
     """Symbols are joined into the quote URL unescaped, so separators are rejected."""
-    assert _is_valid_symbol(symbol) is valid
+    assert is_valid_symbol(symbol) is valid
 
 
 async def test_user_flow_splits_symbols_on_whitespace(hass: HomeAssistant) -> None:

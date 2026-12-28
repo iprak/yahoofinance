@@ -48,14 +48,11 @@ from .const import (
     YAML_IMPORT_UNIQUE_ID,
 )
 from .issues import async_create_yaml_deprecated_issue
-from .symbols import symbol_subentries_data
+from .symbols import is_valid_symbol, symbol_subentries_data
 
 CONF_SCAN_INTERVAL_MODE = "scan_interval_mode"
 CONF_SYMBOL_SCAN_INTERVAL_MODE = "symbol_scan_interval_mode"
 
-# Symbols are joined with "," into the request URL without any escaping, so
-# whitespace, separators and URL-reserved characters cannot be part of a symbol.
-_INVALID_SYMBOL_CHARS = re.compile(r"[\s,&?#/%+;]")
 _SYMBOL_SEPARATORS = re.compile(r"[,\s]+")
 # The currency conversion symbol is built as `<from><to>=X` from 3 letter codes.
 _CURRENCY_FORMAT = re.compile(r"[A-Z]{3}")
@@ -69,11 +66,6 @@ class _FieldError(Exception):
         super().__init__(error)
         self.field = field
         self.error = error
-
-
-def _is_valid_symbol(symbol: str) -> bool:
-    """Return True if the (already upper-cased) symbol is usable in a request."""
-    return bool(symbol) and _INVALID_SYMBOL_CHARS.search(symbol) is None
 
 
 def _format_symbols(symbols: list[Any] | tuple[Any, ...] | str) -> str:
@@ -356,7 +348,7 @@ class YahooFinanceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     data_schema=_symbols_schema(),
                     errors={CONF_SYMBOLS: "required"},
                 )
-            if not all(_is_valid_symbol(symbol) for symbol in symbols):
+            if not all(is_valid_symbol(symbol) for symbol in symbols):
                 return self.async_show_form(
                     step_id="user",
                     data_schema=_symbols_schema(_format_symbols(symbols)),
@@ -440,7 +432,7 @@ class YahooFinanceSymbolSubentryFlow(ConfigSubentryFlow):
             symbol = user_input.pop("symbol").strip().upper()
             if not symbol:
                 errors["symbol"] = "required"
-            elif not _is_valid_symbol(symbol):
+            elif not is_valid_symbol(symbol):
                 errors["symbol"] = "invalid_symbol"
             elif any(
                 subentry.unique_id == symbol

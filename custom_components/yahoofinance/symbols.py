@@ -1,11 +1,19 @@
 """Helpers for turning stored symbol configuration into config subentries."""
 
 from collections.abc import Container, Iterable
+import re
 from typing import Any
 
 from homeassistant.config_entries import ConfigSubentryData
 
 from .const import SUBENTRY_TYPE_SYMBOL
+
+_INVALID_SYMBOL_CHARS = re.compile(r"[\s,&?#/%+;]")
+
+
+def is_valid_symbol(symbol: str) -> bool:
+    """Return whether a symbol is safe to join into the quote URL."""
+    return bool(symbol) and _INVALID_SYMBOL_CHARS.search(symbol) is None
 
 
 def symbol_subentries_data(

@@ -60,13 +60,22 @@ from .const import (
 from .coordinator import CrumbCoordinator, YahooSymbolUpdateCoordinator
 from .dataclasses import SymbolDefinition, resolve_scan_interval, scan_interval_key
 from .issues import async_create_yaml_deprecated_issue, async_create_yaml_invalid_issue
+from .symbols import is_valid_symbol
 
 type YahooFinanceConfigEntry = ConfigEntry[
     dict[int | str, YahooSymbolUpdateCoordinator]
 ]
 """Config entry whose runtime data holds the coordinators keyed by scan interval."""
 
-BASIC_SYMBOL_SCHEMA = probatio.All(cv.string, probatio.Upper)
+
+def valid_yahoo_symbol(value: str) -> str:
+    """Reject characters that cannot be safely joined into the quote URL."""
+    if not is_valid_symbol(value):
+        raise probatio.Invalid("Invalid symbol")
+    return value
+
+
+BASIC_SYMBOL_SCHEMA = probatio.All(cv.string, probatio.Upper, valid_yahoo_symbol)
 
 
 def minimum_scan_interval(value: timedelta) -> timedelta:
@@ -117,7 +126,7 @@ YAML_DOMAIN_SCHEMA = probatio.Schema(
         ): cv.boolean,
         probatio.Optional(
             CONF_DECIMAL_PLACES, default=DEFAULT_CONF_DECIMAL_PLACES
-        ): probatio.Coerce(int),
+        ): probatio.All(probatio.Coerce(int), probatio.Range(min=-1)),
         probatio.Optional(
             CONF_INCLUDE_FIFTY_DAY_VALUES,
             default=DEFAULT_CONF_INCLUDE_FIFTY_DAY_VALUES,

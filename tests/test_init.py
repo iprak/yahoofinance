@@ -100,6 +100,10 @@ def make_mock_coordinator(*, last_update_success: bool = True) -> MagicMock:
     [
         # a is invalid interval
         {CONF_SYMBOLS: ["xyz"], CONF_SCAN_INTERVAL: "a"},
+        # decimal_places is below the supported range
+        {CONF_SYMBOLS: ["xyz"], CONF_DECIMAL_PLACES: -2},
+        # URL separators are not valid in Yahoo Finance symbols
+        {CONF_SYMBOLS: ["AAPL&X=1"]},
         # less than MINIMUM_SCAN_INTERVAL
         {
             CONF_SYMBOLS: ["xyz"],
@@ -142,9 +146,7 @@ async def test_invalid_yaml_does_not_block_existing_entry(
     with (
         patch(YSUC, side_effect=lambda *_a, **_k: make_mock_coordinator()),
         patch(f"{YCC}.try_get_crumb_cookies", AsyncMock(return_value=TEST_CRUMB)),
-        patch.object(
-            hass.config_entries, "async_forward_entry_setups", AsyncMock()
-        ),
+        patch.object(hass.config_entries, "async_forward_entry_setups", AsyncMock()),
     ):
         # `symbols` is required by the YAML schema.
         assert await async_setup_component(
