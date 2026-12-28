@@ -156,18 +156,14 @@ def build_entry(symbols: list[dict | str], data: dict | None = None) -> MockConf
                 "subentry_id": f"sub_{symbol_data['symbol']}",
             }
         )
-    return MockConfigEntry(
-        domain=DOMAIN, data=data or {}, subentries_data=subentries
-    )
+    return MockConfigEntry(domain=DOMAIN, data=data or {}, subentries_data=subentries)
 
 
 def added_sensors(async_add_entities: MagicMock) -> dict[str | None, list]:
     """Return the sensors passed to async_add_entities, by config_subentry_id."""
     added: dict[str | None, list] = {}
     for call in async_add_entities.call_args_list:
-        added.setdefault(call.kwargs.get("config_subentry_id"), []).extend(
-            call.args[0]
-        )
+        added.setdefault(call.kwargs.get("config_subentry_id"), []).extend(call.args[0])
     return added
 
 
@@ -354,7 +350,8 @@ def test_sensor_creation(
 
     # state represents the rounded market price
     assert sensor.state == expected_market_price
-    assert sensor.name == f"Symbol {symbol}"
+    assert sensor.name is None
+    assert sensor.device_info.name == f"Symbol {symbol} Long"
 
     attributes = sensor.extra_state_attributes
     # Sensor would be trending up because _previous_close is 0.
@@ -443,7 +440,7 @@ def test_sensor_data_when_coordinator_is_missing_symbol_data(
     assert sensor.available is False
     assert sensor.state is None
     # Symbol is used as name when there is no data
-    assert sensor.name == symbol_to_test
+    assert sensor.device_info.name == symbol_to_test
 
 
 def test_sensor_data_when_coordinator_returns_none(hass: HomeAssistant) -> None:
@@ -470,7 +467,7 @@ def test_sensor_data_when_coordinator_returns_none(hass: HomeAssistant) -> None:
 
     assert sensor.state is None
     # Since we do not have data so the name will be the symbol
-    assert sensor.name == symbol
+    assert sensor.device_info.name == symbol
 
 
 def test_sensor_name_when_short_name_is_symbol(hass: HomeAssistant) -> None:
@@ -504,7 +501,7 @@ def test_sensor_name_when_short_name_is_symbol(hass: HomeAssistant) -> None:
     sensor.update_properties()
 
     assert sensor.available is False
-    assert sensor.name == long_name
+    assert sensor.device_info.name == long_name
 
 
 async def test_sensor_update_calls_coordinator(hass: HomeAssistant) -> None:
@@ -548,7 +545,7 @@ def test_device_info_exposes_symbol_details() -> None:
     assert info["identifiers"] == {(DOMAIN, symbol)}
     assert info["configuration_url"] == f"{YAHOO_QUOTE_URL}{symbol}"
     assert info["manufacturer"] == "Yahoo"
-    assert info["name"] == "Yahoo Finance Symbol XYZ Long"
+    assert info["name"] == "Symbol XYZ Long"
 
 
 async def test_device_is_renamed_once_names_are_known(hass: HomeAssistant) -> None:
@@ -581,7 +578,7 @@ async def test_device_is_renamed_once_names_are_known(hass: HomeAssistant) -> No
     sensor._async_update_device()
 
     updated = device_registry.async_get(device.id)
-    assert updated.name == "Yahoo Finance Symbol XYZ Long"
+    assert sensor.device_info.name == "Symbol XYZ Long"
     # The name the user chose is left alone.
     assert updated.name_by_user == "My stock"
 
@@ -811,7 +808,7 @@ async def test_show_off_market(
 
     for sensor in sensors:
         sensor.update_properties()
-        if symbol in sensor.name:
+        if symbol == sensor.device_info.name:
             assert sensor.state == expected_market_price
 
 

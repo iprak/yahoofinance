@@ -140,6 +140,8 @@ class YahooFinanceSensor(CoordinatorEntity, SensorEntity):
 
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_device_class = None
+    _attr_has_entity_name = True
+    _attr_name = None  # Marks this as the main entity of the device
 
     def __init__(
         self,
@@ -249,7 +251,7 @@ class YahooFinanceSensor(CoordinatorEntity, SensorEntity):
 
     def _device_name(self) -> str:
         """Return the device name, preferring the company name over the symbol."""
-        return f"Yahoo Finance {self._long_name or self._short_name or self._symbol}"
+        return f"{self._long_name or self._short_name or self._symbol}"
 
     def _device_model(self) -> str:
         """Return the device model."""
@@ -273,20 +275,6 @@ class YahooFinanceSensor(CoordinatorEntity, SensorEntity):
             dr.async_get(self.hass).async_update_device(
                 device.id, name=name, model=model
             )
-
-    @property
-    def name(self) -> str:
-        """Return the name of the sensor."""
-        if self._short_name is not None:
-            # In UK regions, shortName was reported to be the same as symbol.
-            # Falling to longName if that is available in that case.
-            if self._short_name.lower() == self._symbol.lower():
-                if self._long_name is not None:
-                    return self._long_name
-            else:
-                return self._short_name
-
-        return self._symbol
 
     @property
     def native_value(self) -> StateType | date | datetime:
