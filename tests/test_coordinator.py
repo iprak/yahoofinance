@@ -16,6 +16,7 @@ from custom_components.yahoofinance import (
 from custom_components.yahoofinance.const import (
     BASE,
     DATA_REGULAR_MARKET_PRICE,
+    INITIAL_URL,
     MANUAL_SCAN_INTERVAL,
 )
 from custom_components.yahoofinance.coordinator import CrumbCoordinator
@@ -286,6 +287,40 @@ def test_crumbcoordinator_ctor(hass: HomeAssistant) -> None:
     instance = CrumbCoordinator(hass, SESSION)
     assert instance.cookies is None
     assert instance.crumb is None
+
+
+def test_crumbcoordinator_updates_websession(hass: HomeAssistant) -> None:
+    """Test the singleton uses the current web session."""
+    previous_instance = CrumbCoordinator._instance
+    try:
+        first_session = Mock(spec=aiohttp.ClientSession)
+        first_session.closed = False
+        instance = CrumbCoordinator.get_static_instance(hass, first_session)
+
+        first_session.closed = True
+        current_session = Mock(spec=aiohttp.ClientSession)
+        current_session.closed = False
+        current_instance = CrumbCoordinator.get_static_instance(hass, current_session)
+
+        assert current_instance is instance
+        assert current_instance._websession is current_session
+    finally:
+        CrumbCoordinator._instance = previous_instance
+
+
+@pytest.mark.parametrize(
+    "raised_exception",
+    [TimeoutError, aiohttp.ClientError, Exception],
+)
+async def test_initial_navigation_failure_returns_none(
+    hass: HomeAssistant, raised_exception
+) -> None:
+    """A failed navigation reports a failed consent check, not "no consent needed"."""
+    websession = Mock(spec=aiohttp.ClientSession)
+    websession.get = Mock(side_effect=raised_exception)
+    instance = CrumbCoordinator(hass, websession)
+
+    assert await instance.initial_navigation(INITIAL_URL) is None
 
 
 def test_crumbcoordinator_reset(hass: HomeAssistant) -> None:

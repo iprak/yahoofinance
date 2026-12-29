@@ -4,6 +4,10 @@
   "documentation": "https://github.com/iprak/yahoofinance",
   "requirements": [],
   "dependencies": [],
+  "config_flow": true,
+  "iot_class": "cloud_polling",
+  "integration_type": "service",
+  "single_config_entry": true,
   "codeowners": [
     "@iprak"
   ],
